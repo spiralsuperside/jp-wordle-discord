@@ -1,0 +1,37 @@
+{
+    "name": "jp-wordle-discord",
+    "version": "1.0.0",
+    "description": "A Japanese four-kana Wordle bot for Discord.",
+    "main": "dist/src/bot.js",
+    "scripts": {
+        "build": "tsc",
+        "start": "npm run build && node ./dist/src/bot.js",
+        "start:pm2": "npm run build && pm2 start --name jp-wordle-discord ./dist/src/bot.js",
+        "stop": "pm2 stop jp-wordle-discord",
+        "dev": "nodemon -e ts --exec \"npm run build && node ./dist/src/bot.js || exit 1\""
+    },
+    "keywords": [],
+    "author": "",
+    "license": "GPL-3.0-or-later",
+    "devDependencies": {
+        "@trivago/prettier-plugin-sort-imports": "^3.1.1",
+        "@types/node": "^17.0.13",
+        "@typescript-eslint/eslint-plugin": "^5.10.2",
+        "nodemon": "^2.0.20",
+        "prettier": "2.5.1",
+        "typescript": "^4.5.5",
+        "tslog": "3.3.1"
+    },
+    "dependencies": {
+        "discord.js": "^13.6.0",
+        "dotenv": "^15.0.0",
+        "ultimate-text-to-image": "^1.0.0",
+        "pm2": "5.2.0"
+    },
+    "overrides": {
+        "canvas": "3.2.3"
+    },
+    "engines": {
+        "node": ">=22.5.0"
+    }
+}

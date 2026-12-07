@@ -13,6 +13,88 @@ The bot uses the solution and valid-guess lists and kana hint rules from [`taxim
 
 The bot needs permission to read and send messages and attach files. Enable the **Message Content Intent** for the application in the Discord Developer Portal. The daily channel also needs permission to create private threads, manage threads, send messages in threads, and pin the permanent puzzle post. The results channel needs **Manage Channels**. The bot also needs **Manage Roles**, and role `1578719955044532294` must be below the bot's highest role in the role list. That role grants read access to the results channel after a player completes the daily puzzle; it is reconciled at each round end and reset at Japan-time midnight. Server administrators can still view the channel. Set `font` in `config.json` to a Japanese-capable `.otf` font path if the system default cannot render kana. `npm run build` compiles the TypeScript; `npm run dev` watches source files.
 
+## Deploy to Ubuntu EC2 from GitHub
+
+These commands assume Ubuntu 24.04 on an x86_64 EC2 instance and a GitHub repository at `spiralsuperside/jp-wordle-discord`. Keep inbound security-group access limited to SSH (port 22) from your IP; the bot connects to Discord over outbound traffic.
+
+### Install system packages and Node.js
+
+```bash
+sudo apt update
+sudo apt install -y git curl build-essential pkg-config libcairo2-dev \
+  libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fonts-noto-cjk
+
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
+source ~/.bashrc
+nvm install 24
+nvm alias default 24
+node --version
+npm --version
+```
+
+The project requires Node.js 22.5 or newer. Canvas has native code; the system packages above support source builds if a prebuilt binary is unavailable.
+
+### Clone the GitHub repository
+
+For a public repository, clone over HTTPS:
+
+```bash
+git clone https://github.com/spiralsuperside/jp-wordle-discord.git ~/jp-wordle-discord
+```
+
+For a private repository, create a read-only deploy key on EC2 and add its public key under the repository's **Settings > Deploy keys** on GitHub:
+
+```bash
+ssh-keygen -t ed25519 -C "jp-wordle-ec2" -f ~/.ssh/jp-wordle-deploy
+cat ~/.ssh/jp-wordle-deploy.pub
+printf '%s\n' 'Host github-jpwordle' '  HostName github.com' '  User git' '  IdentityFile ~/.ssh/jp-wordle-deploy' '  IdentitiesOnly yes' >> ~/.ssh/config
+chmod 600 ~/.ssh/config ~/.ssh/jp-wordle-deploy
+git clone git@github-jpwordle:spiralsuperside/jp-wordle-discord.git ~/jp-wordle-discord
+```
+
+Run the `printf` command only once; it appends the SSH host configuration.
+
+### Configure and start the bot
+
+```bash
+cd ~/jp-wordle-discord
+npm ci
+cp config_template.json config.json
+nano config.json
+```
+
+Set `token` to your Discord bot token and `statsChannel` to `1578769534096244940`. Save the file, then build and start the bot under PM2:
+
+```bash
+npm run build
+npx pm2 start dist/src/bot.js --name jp-wordle-discord
+npx pm2 startup
+```
+
+PM2 prints a `sudo env PATH=...` command. Run that exact command to enable startup after a reboot, then save the process list:
+
+```bash
+npx pm2 save
+npx pm2 status
+npx pm2 logs jp-wordle-discord
+```
+
+### Update after pushing new code to GitHub
+
+From Windows, commit and push your changes. Then, on EC2, run:
+
+```bash
+cd ~/jp-wordle-discord
+npx pm2 stop jp-wordle-discord
+git pull --ff-only
+npm ci
+npm run build
+npx pm2 restart jp-wordle-discord
+npx pm2 save
+```
+
+`config.json` and `backup/` are excluded from Git, so updates leave the token and saved player data on the instance. A brand-new EC2 clone does not include those files; create `config.json` as shown above, and copy `backup/` from the old server first if you need its player history.
+
 ## Play
 
 The bot uses three configured channels:

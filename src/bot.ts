@@ -388,7 +388,7 @@ class Bot {
             }
 
             const word = this.listManager.wordForSeed(
-                new ListIdentifier("jp", "Kotobade"),
+                new ListIdentifier("jp", "NLT"),
                 4,
                 date,
             );

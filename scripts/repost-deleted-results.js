@@ -53,7 +53,7 @@ if (records.length === 0) {
 
 const lists = new ListManager(new Logger());
 lists.load();
-const jpList = new ListIdentifier("jp", "Kotobade");
+const jpList = new ListIdentifier("jp", date < "2026-12-19" ? "Kotobade" : "NLT");
 const validList = new ListIdentifier("jp", "Kotobade_valid");
 const solution = lists.wordForSeed(jpList, 4, date);
 if (!solution) throw new Error(`Could not find the seeded answer for ${date}.`);

@@ -28,7 +28,7 @@ export async function dailyMessages(thread: ThreadChannel, date: string, bot: st
 export function reconstructDaily(
     history: Message[], date: string, bot: string, owner: string, lists: ListManager,
 ): SavedGame | undefined {
-    const word = lists.wordForSeed(new ListIdentifier("jp", "Kotobade"), 4, date);
+    const word = lists.wordForSeed(new ListIdentifier("jp", "NLT"), 4, date);
     if (!word || !history.length) return;
     const inputs: Message[] = [];
     const rows: SavedGame["rows"] = [];

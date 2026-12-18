@@ -2,7 +2,7 @@
 
 A Japanese four-kana word guessing game for Discord, built on the Discord session and Canvas image-rendering flow from [`Piturnah/jp-wordle-bot`](https://github.com/Piturnah/jp-wordle-bot).
 
-The bot uses the solution and valid-guess lists and kana hint rules from [`taximanli/kotobade-asobou`](https://github.com/taximanli/kotobade-asobou). A game allows 12 guesses. Words are normalized to hiragana, so guesses typed in katakana are accepted too.
+The bot uses the valid-guess list and kana hint rules from [`taximanli/kotobade-asobou`](https://github.com/taximanli/kotobade-asobou). A game allows 12 guesses. Words are normalized to hiragana, so guesses typed in katakana are accepted too.
 
 ## Run it
 
@@ -107,7 +107,7 @@ The daily puzzle changes at midnight Japan time (JST). In either game, `こた�
 
 Type `せいせき` or `きろく` to post your personal daily puzzle summary in the current channel. Practice games are excluded from all statistics and recent results. It includes play and win totals, win rate, streaks, and guess-count ranges.
 
-The default solution list contains 8,273 four-kana entries; the accepted-guess list contains 36,021 entries. Both are in `lists/jp/` and can be edited in the same JSON format as the included lists.
+Daily and practice games use 5,221 distinct four-kana readings in `lists/jp/NLT.json`. A reading qualifies if at least one lemma has 2,000 or more occurrences in NLT 1.40. Katakana is converted to hiragana. The 36,021 Kotobade valid guesses plus all solutions give 36,197 accepted guesses. The original solution list is retained for historical reports before December 19, 2026 JST. Jisho still supplies answer details.
 
 ## Sources and licenses
 

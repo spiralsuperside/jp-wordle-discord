@@ -235,10 +235,10 @@ export class Messages {
         listIdentifier: ListIdentifier | undefined,
         wordsLength: LengthRange,
     ) {
-        const message = `答えには、Kotobade Asobou の${inlineCode(
+        const message = `答えには、NLT 1.40 の${inlineCode(
             LengthRange.toString(wordsLength),
         )}かなリスト ${inlineCode(
-            listIdentifier ? ListIdentifier.getUserString(listIdentifier) : "jp/Kotobade",
+            listIdentifier ? ListIdentifier.getUserString(listIdentifier) : "jp/NLT",
         )}を使用します。推測は有効な単語リストでも確認します。`;
 
         this.sendEmbed(
@@ -256,7 +256,7 @@ export class Messages {
                 )
                 .addField("利用できるリスト", Messages.listsToString(listManager), true)
                 .setFooter({
-                    text: "ゲームでは jp/Kotobade と jp/Kotobade_valid を使用します。",
+                    text: "ゲームでは jp/NLT と jp/Kotobade_valid を使用します。",
                 }),
         );
     }

@@ -120,6 +120,66 @@ export class PlayerHistory {
         logger.info("Player history database ready");
     }
 
+    // The pre-NLT seed for this date was さんする. Finished games store
+    // puzzle_date, not the answer. Never repeat this migration on replays.
+    resetSansuru(folder: string): string[] {
+        const db = this.database;
+        const day = "2026-12-19";
+        const stats = path.join(folder, "daily-distribution.json");
+        const roles = path.join(folder, "daily-role-revoke.json");
+        function write(file: string, value: unknown) {
+            fs.writeFileSync(file + ".tmp", JSON.stringify(value, null, 2));
+            fs.renameSync(file + ".tmp", file);
+        }
+        db.exec("BEGIN IMMEDIATE");
+        try {
+            db.exec("CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)");
+            if (db.prepare("SELECT 1 FROM migrations WHERE name = 'sansuru-20261219'").get()) {
+                db.exec("COMMIT");
+                return [];
+            }
+            const distribution = fs.existsSync(stats) ? JSON.parse(fs.readFileSync(stats, "utf8")) : {};
+            const completed: string[] = distribution[day]?.completedUserIds ?? [];
+            if (this.activeGames().some(g => g.dailyDate === day && g.word.word !== "さんする")) {
+                throw new Error("Unexpected December 19 puzzle, refusing mixed reset");
+            }
+            // Older deployments did not persist puzzle_date. Only associate
+            // undated rows with a confirmed completion, excluding midnight timeouts.
+            const identify = db.prepare(`
+                UPDATE player_game_results SET puzzle_date = ?
+                WHERE game_type = 'daily' AND puzzle_date IS NULL AND player_id = ?
+                  AND date(played_at, '+9 hours') = ? AND end_reason <> 'タイムアウト'
+            `);
+            for (const player of completed) identify.run(day, player, day);
+            db.exec(`
+                DELETE FROM excluded_daily_results WHERE game_id IN (
+                    SELECT game_id FROM player_game_results
+                    WHERE game_type = 'daily' AND puzzle_date = '2026-12-19'
+                );
+                DELETE FROM player_game_results WHERE game_type = 'daily' AND puzzle_date = '2026-12-19';
+                DELETE FROM active_games WHERE json_extract(snapshot, '$.dailyDate') = '2026-12-19'
+                    AND json_extract(snapshot, '$.word.word') = 'さんする';
+                DELETE FROM daily_kings WHERE day = '2026-12-19';
+                INSERT INTO migrations VALUES ('sansuru-20261219');
+            `);
+            // Queue role cleanup before forgetting the IDs. If interrupted,
+            // both file edits are safe to retry before accepting new games.
+            if (completed.length) {
+                const pending = fs.existsSync(roles) ? JSON.parse(fs.readFileSync(roles, "utf8")) : {};
+                write(roles, { userIds: [...new Set([...(pending.userIds ?? []), ...completed])] });
+            }
+            if (distribution[day]) {
+                delete distribution[day];
+                write(stats, distribution);
+            }
+            db.exec("COMMIT");
+            return completed;
+        } catch (error) {
+            db.exec("ROLLBACK");
+            throw error;
+        }
+    }
+
     saveActive(game: SavedGame): void {
         this.database.prepare(
             "INSERT OR REPLACE INTO active_games (channel_id, snapshot) VALUES (?, ?)",

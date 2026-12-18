@@ -88,8 +88,11 @@ export class StatsTracker {
             configuration.backup?.folder ?? "./backup",
             "daily-role-revoke.json",
         );
+        this.resetPlayers = this.playerHistory.resetSansuru(path.dirname(this.dailyStatsPath));
         this.restoreDailyStats();
     }
+
+    private readonly resetPlayers: string[];
 
     startDailyReporting(): void {
         if (undefined === this.channel || undefined !== this.dailyTimer) return;
@@ -104,10 +107,45 @@ export class StatsTracker {
     async setChannel(channel: TextBasedChannel, botUserId: Snowflake): Promise<void> {
         this.channel = channel;
         this.botUserId = botUserId;
+        if (this.resetPlayers.length && channel.id === GAME_RESULTS_CHANNEL_ID) {
+            await this.removeSansuruPosts(channel, botUserId);
+        }
         if (channel.id === GAME_RESULTS_CHANNEL_ID) {
             await this.updateDailyResultsAccess(japanDateKey(), true);
         }
         this.startDailyReporting();
+    }
+
+    private async removeSansuruPosts(results: TextBasedChannel, bot: string) {
+        const start = Date.parse("2026-12-19T00:00:00+09:00");
+        const end = Math.min(Date.now(), start + 86400000);
+        for (const id of [GAME_RESULTS_CHANNEL_ID, DAILY_GRID_CHANNEL_ID]) {
+            try {
+                const channel = id === results.id ? results : await results.client.channels.fetch(id);
+                if (!channel?.isText()) continue;
+                let before: string | undefined;
+                for (;;) {
+                    const page = await channel.messages.fetch({ limit: 100, before }, { cache: false });
+                    for (const message of page.values()) {
+                        if (message.author.id !== bot || message.createdTimestamp < start ||
+                            message.createdTimestamp >= end) continue;
+                        const description = message.embeds[0]?.description ?? "";
+                        const matches = id === GAME_RESULTS_CHANNEL_ID
+                            ? description.startsWith("ことば 2026-12-19 ") &&
+                              /^答え: (参する|さんする|.*（さんする）)$/m.test(description)
+                            : this.resetPlayers.some(player => message.content.startsWith(
+                                  `<#${DAILY_PUZZLE_CHANNEL_ID}> 結果発表 <@${player}> `,
+                              ));
+                        if (matches) await message.delete().catch(e => this.logger.warn("Old result deletion failed", e));
+                    }
+                    const last = page.last();
+                    if (!last || last.createdTimestamp < start || page.size < 100) break;
+                    before = last.id;
+                }
+            } catch (error) {
+                this.logger.warn("Could not clean up December 19 result posts", error);
+            }
+        }
     }
 
     stopDailyReporting(): void {

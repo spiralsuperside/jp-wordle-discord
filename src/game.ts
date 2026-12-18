@@ -126,7 +126,7 @@ export class Game {
         this.options = options;
         // Keep the Japanese rules fixed even when settings from an older bot build exist.
         this.options.language = "jp";
-        this.options.listIdentifier = new ListIdentifier("jp", "Kotobade");
+        this.options.listIdentifier = new ListIdentifier("jp", "NLT");
         this.options.lengthRange = new LengthRange(4, 4);
         this.options.maxAttempts = 12;
         this.options.checkWords = true;
@@ -560,7 +560,7 @@ export class Game {
 
     start() {
         if (undefined === this.options.listIdentifier) {
-            this.options.listIdentifier = new ListIdentifier("jp", "Kotobade");
+            this.options.listIdentifier = new ListIdentifier("jp", "NLT");
         }
         if (undefined === this.options.listIdentifier) {
             this.logger.error(
@@ -632,7 +632,7 @@ export class Game {
             } else if (
                 this.options.checkWords &&
                 !this.listManager.checkLocal(
-                    new ListIdentifier("jp", "Kotobade"),
+                    new ListIdentifier("jp", "NLT"),
                     guess,
                 ) &&
                 !this.listManager.checkLocal(

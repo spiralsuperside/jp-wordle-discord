@@ -23,3 +23,9 @@ export function embedColorForChannel(channelId: string): ColorResolvable {
             return "#520711";
     }
 }
+
+export const PRACTICE_HINT = "自分の練習を始めるには `かいし` と送信。自分の入力だけが自分のゲームに反映されます。";
+
+export function gameKey(channel: string, player: string): string {
+    return channel === PRACTICE_CHANNEL_ID ? channel + ":" + player : channel;
+}

@@ -23,6 +23,8 @@ import {
 import {
     DAILY_COMPLETED_ROLE_ID,
     DAILY_GRID_CHANNEL_ID,
+    PRACTICE_CHANNEL_ID,
+    PRACTICE_HINT,
     DAILY_PUZZLE_CHANNEL_ID,
     GAME_RESULTS_CHANNEL_ID,
 } from "./channels";
@@ -362,12 +364,13 @@ export class StatsTracker {
         channel: TextBasedChannel,
         playerId: Snowflake,
     ): Promise<boolean> {
+        const hint = channel.id === PRACTICE_CHANNEL_ID ? PRACTICE_HINT : "";
         try {
             const records = this.playerHistory
                 .getPlayerRecords(playerId)
                 .filter((record) => record.game_type === "daily");
             if (records.length === 0) {
-                await channel.send("今日の問題の記録はまだありません。練習は成績に含まれません。");
+                await channel.send("今日の問題の記録はまだありません。練習は成績に含まれません。" + (hint ? "\n" + hint : ""));
                 return true;
             }
 
@@ -436,6 +439,7 @@ export class StatsTracker {
                 .addField("最近の5ゲーム", recent || "記録なし")
                 .setThumbnail("attachment://logo.jpg");
             await channel.send({
+                ...(hint ? { content: hint } : {}),
                 embeds: [embed],
                 files: [this.logo],
                 allowedMentions: { parse: [] },
@@ -443,7 +447,7 @@ export class StatsTracker {
             return true;
         } catch (error) {
             this.logger.warn("Could not show player summary", error);
-            await channel.send("成績を読み込めませんでした。しばらくしてからもう一度お試しください。");
+            await channel.send("成績を読み込めませんでした。しばらくしてからもう一度お試しください。" + (hint ? "\n" + hint : ""));
             return false;
         }
     }

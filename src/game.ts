@@ -19,7 +19,7 @@ import { Basic as Renderer } from "./renderer";
 import { SettingsDb } from "./settings_db";
 import { GameResult, StatsTracker } from "./stats_tracker";
 import { evaluateGuess, normalizeKana } from "./kotobade_engine";
-import { PRACTICE_CHANNEL_ID } from "./channels";
+import { gameKey, PRACTICE_CHANNEL_ID } from "./channels";
 import { millisecondsUntilJapanMidnight, japanDateKey } from "./daily_clock";
 
 const MAX_INACTIVE_TIME = 180000;
@@ -110,8 +110,8 @@ export class Game {
         tracker: StatsTracker,
         players: Snowflake[] = [player],
         dailyPuzzleDate?: string,
-        quickStart = false,
         saved?: SavedGame,
+        private readonly releasePractice?: () => void,
     ) {
         this.logger = logger;
         this.state = State.Setup;
@@ -146,6 +146,7 @@ export class Game {
             channel,
             this.logger.getChildLogger(),
             undefined !== dailyPuzzleDate,
+            channel.id === PRACTICE_CHANNEL_ID ? player : undefined,
         );
 
         this.setupListeners(commandParser);
@@ -168,11 +169,10 @@ export class Game {
             return;
         }
 
-        if (quickStart && channel.id === PRACTICE_CHANNEL_ID) {
+        if (channel.id === PRACTICE_CHANNEL_ID) {
             this.start();
             return;
-        } else if (undefined === this.dailyPuzzleDate) {
-            this.messages.lobbyText(this.owner, this.options);
+
         }
 
         this.resetInactivityTimer();
@@ -212,8 +212,9 @@ export class Game {
     }
 
     private setupListeners(commandParser: CommandParser): void {
+        const key = gameKey(this.channel.id, this.owner);
         commandParser.registerChannelListener(
-            this.channel.id,
+            key,
             /!join|さんか/,
             (player) =>
                 this.ifAllowed(
@@ -226,7 +227,7 @@ export class Game {
         );
 
         commandParser.registerChannelListener(
-            this.channel.id,
+            key,
             /!leave|ぬける/,
             (player) =>
                 this.ifAllowed(
@@ -239,7 +240,7 @@ export class Game {
         );
 
         commandParser.registerChannelListener(
-            this.channel.id,
+            key,
             /!reveal|こたえ/,
             (player) =>
                 this.ifAllowed(
@@ -252,7 +253,7 @@ export class Game {
         );
 
         commandParser.registerChannelListener(
-            this.channel.id,
+            key,
             /!start|かいし/,
             (player) =>
                 this.ifAllowed(
@@ -265,7 +266,7 @@ export class Game {
         );
 
         commandParser.registerChannelListener(
-            this.channel.id,
+            key,
             /(?<guess>\S+)/,
             (player, input) =>
                 this.ifAllowed(
@@ -283,7 +284,7 @@ export class Game {
         );
 
         commandParser.registerChannelListener(
-            this.channel.id,
+            key,
             /!list/,
             (player) =>
                 this.ifAllowed(
@@ -297,7 +298,7 @@ export class Game {
 
         if (this.channel.id !== PRACTICE_CHANNEL_ID) {
             commandParser.registerChannelListener(
-                this.channel.id,
+                key,
                 /!threads|すれっど/,
                 (player) =>
                     this.ifAllowed(
@@ -311,7 +312,7 @@ export class Game {
         }
 
         commandParser.registerChannelListener(
-            this.channel.id,
+            key,
             /!mode (?<mode>turns|free)|(?<turns>じゅんばん)|(?<free>じゆう)/,
             (player, input) =>
                 this.ifAllowed(
@@ -500,6 +501,12 @@ export class Game {
             this.options.listIdentifier,
             this.options.lengthRange,
         );
+    }
+
+    showPracticeStatus(): void {
+        this.resetInactivityTimer();
+        this.saveProgress();
+        void this.messages.practiceStatus(12 - this.guessCount);
     }
 
     getState(): State {
@@ -726,10 +733,10 @@ export class Game {
         this.state = State.Setup;
         this.resetInactivityTimer();
 
-        this.messages.lobbyText(this.owner, this.options);
     }
 
     private finishRound(): void {
+        if (this.channel.id === PRACTICE_CHANNEL_ID) return;
         if (undefined !== this.dailyPuzzleDate) {
             void this.cleanUp();
         } else {
@@ -775,6 +782,10 @@ export class Game {
         if (this.turnTimeout) clearTimeout(this.turnTimeout);
         this.turnUntil = undefined;
         this.state = State.Ended;
+        if (this.channel.id === PRACTICE_CHANNEL_ID) {
+            this.commandParser.removeAllForChannel(gameKey(this.channel.id, this.owner));
+            this.releasePractice?.();
+        }
         this.tracker.gameEnded(
             result,
             Array.from(this.contributors),
@@ -785,7 +796,7 @@ export class Game {
             Array.from(new Set([...this.roundParticipants, ...this.contributors])),
             this.playerGuessCounts,
             this.guessCount,
-            this.channel.id,
+            gameKey(this.channel.id, this.owner),
         );
     }
 
@@ -811,7 +822,9 @@ export class Game {
             clearTimeout(this.turnTimeout);
         }
         this.state = State.Ended;
-        this.commandParser.removeAllForChannel(this.channel.id);
+        if (this.channel.id !== PRACTICE_CHANNEL_ID) {
+            this.commandParser.removeAllForChannel(this.channel.id);
+        }
         if (this.channel.isThread()) {
             const threadChannel = this.channel as ThreadChannel;
             try {

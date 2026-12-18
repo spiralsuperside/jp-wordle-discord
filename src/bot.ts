@@ -16,7 +16,7 @@ import { Logger } from "tslog";
 
 import { CommandParser } from "./commands";
 import { configuration } from "./configuration";
-import { Game, Options, SavedGame } from "./game";
+import { Game, Options, SavedGame, Mode } from "./game";
 import { dailyMessages, reconstructDaily } from "./recovery";
 import { State } from "./interfaces";
 import { LengthRange, ListIdentifier, ListManager } from "./list_manager";
@@ -25,6 +25,7 @@ import {
     DAILY_PUZZLE_CHANNEL_ID,
     DAILY_PUZZLE_EMBED_COLOR,
     GAME_RESULTS_CHANNEL_ID,
+    gameKey,
     PRACTICE_CHANNEL_ID,
 } from "./channels";
 import { japanDateKey } from "./daily_clock";
@@ -80,18 +81,15 @@ class Bot {
         this.globalSettingsDb.restore();
         this.globalSettingsDb.start();
 
-        this.commandParser.registerGlobalListener(/!start|かいし/, (channel, user) => {
+        this.commandParser.registerGlobalListener(/!start|かいし|!wordle|ことば/, (channel, user) => {
             if (channel.id !== PRACTICE_CHANNEL_ID) return false;
-            const game = this.activeGames.get(channel.id);
-            // Existing lobbies keep their owner and mode checks.
-            if (game && game.getState() !== State.Ended) return false;
-            return this.createGame(channel, user, new Options(), undefined, true);
+            const current = this.activeGames.get(gameKey(channel.id, user));
+            if (current?.getState() === State.Running) {
+                current.showPracticeStatus();
+                return true;
+            }
+            return this.createGame(channel, user, new Options());
         });
-        this.commandParser.registerGlobalListener(/!wordle|ことば/, (channel, user) =>
-            channel.id === PRACTICE_CHANNEL_ID
-                ? this.wakeUp(channel, user)
-                : false,
-        );
         this.commandParser.registerGlobalListener(
             /せいせき|きろく/,
             (channel, user) =>
@@ -149,56 +147,6 @@ class Bot {
         this.statusUpdateTimer = setTimeout(() => this.updateStatus(), 3600000);
     }
 
-    private async wakeUp(
-        channel: TextBasedChannel,
-        player: Snowflake,
-    ): Promise<boolean> {
-        let loadedOptions = this.globalSettingsDb.load(player);
-        if (undefined === loadedOptions) {
-            loadedOptions = new Options();
-            this.globalSettingsDb.update(player, loadedOptions);
-        }
-
-        if (channel.id === PRACTICE_CHANNEL_ID && loadedOptions.useThreads) {
-            loadedOptions.useThreads = false;
-            this.globalSettingsDb.update(player, loadedOptions);
-        }
-
-        if (loadedOptions.useThreads && channel.type === "GUILD_TEXT") {
-            const textChannel = channel as TextChannel;
-            try {
-                let gameTitle = "今日のことば";
-                const user = textChannel.members.get(player);
-                if (user && undefined !== user.displayName) {
-                    gameTitle += ` (${user.displayName})`;
-                }
-
-                const thread = await textChannel.threads.create({
-                    name: gameTitle,
-                    // this only allows specific values, 60 is the smallest one..
-                    // reason we set it: if we do not actually have permissions to archive the thread,
-                    // this at least makes it disappear reasonably quickly
-                    autoArchiveDuration: 60,
-                });
-                await thread.members.add(player);
-                return this.createGame(thread, player, loadedOptions);
-            } catch (_e) {
-                this.logger.warn(
-                    "Could not create thread for channel",
-                    textChannel.name,
-                    ", falling back to normal channel-based game.",
-                );
-                return this.createGame(channel, player, loadedOptions);
-            }
-        } else if (!channel.isThread()) {
-            // forbid this for threads, once they are archived, they should be left archived
-            // and users should just create new threads
-            return this.createGame(channel, player, loadedOptions);
-        } else {
-            return false;
-        }
-    }
-
     private async ready() {
         if (null !== this.client.user) {
             this.logger.info("Sucessfully logged in as", this.client.user.tag);
@@ -241,28 +189,36 @@ class Bot {
         const date = japanDateKey();
         const pending = this.statsTracker.unfinishedDailyPlayers(date);
         const history = this.statsTracker.playerHistory;
-        const snapshots = new Map(history.activeGames().map(s => [s.channelId, s]));
+        const snapshots = new Map(history.activeGames().map(s => [gameKey(s.channelId, s.owner), s]));
         const restore = (channel: TextBasedChannel, saved: SavedGame) => {
             const options = new Options();
             options.mode = saved.mode;
-            this.createGame(channel, saved.owner, options, saved.dailyDate, false, saved);
+            this.createGame(channel, saved.owner, options, saved.dailyDate, saved);
             this.logger.info("Restored game", channel.id, saved.attempts);
         };
-        for (const saved of snapshots.values()) {
+        for (const [key, saved] of snapshots) {
             if (saved.dailyDate && saved.dailyDate !== date ||
                 !saved.dailyDate && saved.idleUntil <= Date.now()) {
                 const counts = new Map(saved.counts);
                 this.statsTracker.gameEnded("timeout", [...counts.keys()], undefined,
                     saved.dailyDate, saved.rows, saved.word,
                     [...new Set([...saved.participants, ...counts.keys()])],
-                    counts, saved.attempts, saved.channelId);
-                snapshots.delete(saved.channelId);
+                    counts, saved.attempts, key);
+                snapshots.delete(key);
             }
         }
-        const practice = snapshots.get(PRACTICE_CHANNEL_ID);
-        if (practice) {
+        const practice = [...snapshots.values()].filter(s => s.channelId === PRACTICE_CHANNEL_ID);
+        if (practice.length) {
             const channel = await this.client.channels.fetch(PRACTICE_CHANNEL_ID).catch(() => null);
-            if (channel?.isText()) restore(channel, practice);
+            if (channel?.isText()) {
+                for (const saved of practice) {
+                    restore(channel, {
+                        ...saved, mode: Mode.Free, players: [saved.owner], playerIndex: 0,
+                        participants: [saved.owner], turnUntil: undefined,
+                        counts: saved.counts.filter(([id]) => id === saved.owner),
+                    });
+                }
+            }
         }
         if (!pending.size) return;
         const parent = await this.client.channels.fetch(DAILY_PUZZLE_CHANNEL_ID);
@@ -324,7 +280,7 @@ class Bot {
                         const existing = await channel.messages
                             .fetch(previous.messageId)
                             .catch(() => null);
-                        if (existing) return;
+                        if (existing?.content.includes("自分の練習")) return;
                     }
                 } catch (error) {
                     this.logger.warn("Could not read practice lobby post state", error);
@@ -544,7 +500,7 @@ class Bot {
 
     private messageCreate(message: Message) {
         if (message.author.bot) return;
-        const game = this.activeGames.get(message.channelId);
+        const game = this.activeGames.get(gameKey(message.channelId, message.author.id));
         if (game && !game.acceptMessage(message.id)) return;
         if (/^!(removegame|restoregame)\b/i.test(message.content)) {
             if (message.channelId === GAME_RESULTS_CHANNEL_ID &&
@@ -563,13 +519,13 @@ class Bot {
         player: Snowflake,
         options: Options,
         dailyPuzzleDate?: string,
-        quickStart = false,
         saved?: SavedGame,
     ): boolean {
-        const game = this.activeGames.get(channel.id);
+        const key = gameKey(channel.id, player);
+        const game = this.activeGames.get(key);
         if (undefined === game || State.Ended === game.getState()) {
             this.activeGames.set(
-                channel.id,
+                key,
                 new Game(
                     this.logger.getChildLogger(),
                     player,
@@ -582,8 +538,8 @@ class Bot {
                     this.statsTracker,
                     saved?.players ?? [player],
                     dailyPuzzleDate,
-                    quickStart,
                     saved,
+                    () => this.activeGames.delete(key),
                 ),
             );
 

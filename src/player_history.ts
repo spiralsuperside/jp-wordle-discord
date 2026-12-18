@@ -1,3 +1,4 @@
+import { gameKey, PRACTICE_CHANNEL_ID } from "./channels";
 import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
@@ -70,6 +71,11 @@ export class PlayerHistory {
                 PRIMARY KEY (game_id, player_id)
             );
         `);
+        // Preserve the old shared practice round under its owner's key.
+        this.database.prepare(`
+            UPDATE active_games SET channel_id = channel_id || ':' || json_extract(snapshot, '$.owner')
+            WHERE channel_id = ?
+        `).run(PRACTICE_CHANNEL_ID);
         this.insertRecord = this.database.prepare(`
             INSERT OR IGNORE INTO player_game_results
                 (game_id, player_id, played_at, game_type, outcome, end_reason, guesses, total_guesses)
@@ -89,7 +95,7 @@ export class PlayerHistory {
     saveActive(game: SavedGame): void {
         this.database.prepare(
             "INSERT OR REPLACE INTO active_games (channel_id, snapshot) VALUES (?, ?)",
-        ).run(game.channelId, JSON.stringify(game));
+        ).run(gameKey(game.channelId, game.owner), JSON.stringify(game));
     }
 
     activeGames(): SavedGame[] {

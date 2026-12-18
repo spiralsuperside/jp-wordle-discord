@@ -1,3 +1,4 @@
+import { gameKey } from "./channels";
 import { Message, Snowflake, TextBasedChannel } from "discord.js";
 import { Logger } from "tslog";
 
@@ -66,7 +67,7 @@ export class CommandParser {
             }
             if (!matched) {
                 const channelSpecificCommands = this.perChannelCommands.get(
-                    message.channelId,
+                    gameKey(message.channelId, message.author.id),
                 );
                 if (undefined !== channelSpecificCommands) {
                     for (const command of channelSpecificCommands) {

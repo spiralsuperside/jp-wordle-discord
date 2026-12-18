@@ -101,9 +101,9 @@ The bot uses three configured channels:
 
 - **Daily puzzle** (`1578771778715648160`): on startup, the bot creates and pins a permanent embed with a button. Each user gets one attempt per Japan calendar day in a private personal-history thread. The bot reopens the same thread on later days and adds a dated section, so the player can scroll back through prior guesses. Everyone gets the same answer, but their guesses stay private.
 - **Results and stats** (`1578769534096244940`): hidden from `@everyone`; players receive role `1578719955044532294` after completing the daily puzzle and can read the result posts, including each guess and its hint tiles. The role is reset at Japan-time midnight. Practice results are not posted here. SQLite player-history records are kept.
-- **Practice** (`1578773030585507941`): a practice lobby embed is posted once each Japan-time day. Type `ことば` to open the shared game, then `かいし` to begin. Everyone in the channel sees guesses and shares the answer and 12-guess pool. Thread toggling is disabled here.
+- **Practice** (`1578773030585507941`): Type `かいし` or `ことば` to start your own random puzzle here. Everyone can see the messages, but only your inputs affect your 12 guesses. Starting again during a round shows remaining attempts. Each game expires after 30 minutes of individual inactivity.
 
-The daily puzzle changes at midnight Japan time (JST). In either game, `こたえ` reveals the answer and its meaning; `ぬける` exits. Practice mode also supports `さんか`, `じゅんばん`, and `じゆう`.
+The daily puzzle changes at midnight Japan time (JST). In either game, `こたえ` reveals the answer and its meaning; `ぬける` exits.
 
 Type `せいせき` or `きろく` to post your personal daily puzzle summary in the current channel. Practice games are excluded from all statistics and recent results. It includes play and win totals, win rate, streaks, and guess-count ranges.
 

@@ -19,7 +19,7 @@ import {
 import { Logger } from "tslog";
 
 import { version } from "../package.json";
-import { Mode, Options, generateResult, PRACTICE_IDLE_MINUTES, PRACTICE_TURN_MINUTES } from "./game";
+import { Mode, generateResult, PRACTICE_IDLE_MINUTES, PRACTICE_TURN_MINUTES } from "./game";
 import { CharResult, Result } from "./interfaces";
 import {
     LengthRange,
@@ -30,7 +30,7 @@ import {
 import { Basic as Renderer } from "./renderer";
 import { createTitleLogo } from "./renderer";
 import { lookupAnswerInfo } from "./jisho";
-import { embedColorForChannel, PRACTICE_CHANNEL_ID } from "./channels";
+import { embedColorForChannel, PRACTICE_CHANNEL_ID, PRACTICE_HINT } from "./channels";
 
 export enum RevealReason {
     Aborted,
@@ -63,6 +63,7 @@ export class Messages {
         channel: TextBasedChannel,
         logger: Logger,
         dailyPuzzle = false,
+        private readonly practiceOwner?: Snowflake,
     ) {
         this.renderer = renderer;
         this.channel = channel;
@@ -283,7 +284,7 @@ export class Messages {
 
     gameStarted(length: number, extras: FeedbackExtras) {
         const hint = this.channel.id === PRACTICE_CHANNEL_ID
-            ? `\nひらがな4文字をそのまま送ってください（例：あさがお）。\n${PRACTICE_IDLE_MINUTES}分間操作がないと終了します。オーナーは「こたえ」で答えを表示できます。`
+            ? `\nひらがな4文字をそのまま送ってください（例：あさがお）。\n${PRACTICE_IDLE_MINUTES}分間操作がないと終了します。「こたえ」で答えを表示できます。`
             : "";
         const emptyArray = new Array(length).fill({
             character: " ",
@@ -303,7 +304,7 @@ export class Messages {
         } else {
             this.feedbackInternal(
                 emptyArray,
-                "みんなで言葉を当てましょう！" + hint,
+                this.practiceOwner ? "あなたの問題です。" + hint : "みんなで言葉を当てましょう！",
                 this.createAttemptsLeftFooter(
                     extras.guessCount,
                     extras.maxGuessCount,
@@ -328,7 +329,7 @@ export class Messages {
         return this.sendMessage(
             MessageType.warning,
             "ゲーム終了",
-            "参加者がいなくなったため、ゲームを終了しました。",
+            this.practiceOwner ? "練習を終了しました。" : "参加者がいなくなったため、ゲームを終了しました。",
         );
     }
 
@@ -369,7 +370,7 @@ export class Messages {
         return this.sendMessage(
             MessageType.warning,
             "タイムアウト",
-            `操作がなかったためゲームを終了しました。新しいゲームは「ことば」と入力して始められます。`,
+            `操作がなかったためゲームを終了しました。`,
         );
     }
 
@@ -422,7 +423,10 @@ export class Messages {
         components?: MessageActionRow[],
     ): Promise<Message> {
         embed.setThumbnail("attachment://logo.jpg");
+        const practice = this.channel.id === PRACTICE_CHANNEL_ID;
+        const label = this.practiceOwner ? userMention(this.practiceOwner) + " さんの練習\n" : "";
         const payload = {
+            ...(practice ? { content: label + PRACTICE_HINT, allowedMentions: { parse: [] } } : {}),
             embeds: [embed],
             files: undefined !== attachment ? [this.logo, attachment] : [this.logo],
             ...(undefined !== components ? { components } : {}),
@@ -473,7 +477,7 @@ export class Messages {
         const attachment = this.renderer.render(result, "result.png");
         const embed = new MessageEmbed()
             .setColor(this.channelEmbedColor())
-            .setAuthor({ name: "今日のことば" })
+            .setAuthor({ name: this.practiceOwner ? "ひとりで練習" : "今日のことば" })
             .setDescription(`${text}\n\n${Messages.hintLegend}`)
             .setImage("attachment://result.png");
         if (undefined !== footer) {
@@ -509,30 +513,24 @@ export class Messages {
         }
     }
 
+    practiceStatus(remaining: number): Promise<Message> {
+        return this.sendMessage(
+            MessageType.normal,
+            "練習を続けましょう",
+            `残り${remaining}回です。ひらがな4文字を送ってください。「こたえ」で答えを表示、「ぬける」で終了します。`,
+        );
+    }
+
     dailyPracticeLobby(date: string): Promise<Message> {
         const embed = new MessageEmbed()
             .setColor(this.channelEmbedColor())
-            .setTitle("練習 · 4文字のことばを当てよう")
+            .setTitle("練習 · 同じチャンネルで、ひとりずつ別の問題")
             .setDescription(
-                "ゲームがないときは **`かいし`** で自由参加の練習をスタート。\nひらがな4文字（例：`あさがお`）を送って、みんなで12回以内に当てよう！",
+                "他の人が遊んでいても、いつでも始められます。問題と残り回数は一人ずつ別です。推測と答えは全員に見えます。",
             )
-            .addField("順番に遊ぶには", "`ことば` でロビーを開き、オーナーが `じゅんばん` を選びます。他の人が `さんか` したら、オーナーが `かいし`。")
-            .addField("練習中", `操作がないまま${PRACTICE_IDLE_MINUTES}分で終了。順番制で2人以上なら1人${PRACTICE_TURN_MINUTES}分です。\n推測と答えは全員に見えます。毎日の問題とは別に何度でも遊べます。`)
-            .setFooter({ text: `${date} · せいせき で自分の記録を確認` });
-        return this.sendEmbed(embed);
-    }
-
-    lobbyText(owner: Snowflake, options: Options): Promise<Message | undefined> {
-        if (this.channel.id !== PRACTICE_CHANNEL_ID) return Promise.resolve(undefined);
-        const mode = options.mode === Mode.Turns ? "順番制" : "自由参加";
-        const embed = new MessageEmbed()
-            .setColor(this.channelEmbedColor())
-            .setTitle(`練習ロビー · ${mode}`)
-            .setDescription(
-                `${userMention(owner)} さん、**` + "`かいし`" + `** で始めましょう！\n${this.modeExplanation(options.mode)}`,
-            )
-            .addField("オーナーの操作", "開始前に `じゆう` または `じゅんばん` でモードを変更。ゲーム中は `こたえ` で答えを表示して終了します。")
-            .setFooter({ text: "ぬける で退出 · せいせき で記録を確認 · ロビーは操作なしで3分後に終了" });
+            .addField("遊び方", "ひらがな4文字（例：`あさがお`）を送って、12回以内に当てましょう。自分の名前が付いた返信を見てください。")
+            .addField("練習中", `「かいし」で残り回数を確認、「こたえ」で答えを表示、「ぬける」で終了。操作がないまま${PRACTICE_IDLE_MINUTES}分で終了します。`)
+            .setFooter({ text: `${date} · 練習は毎日の成績に含まれません` });
         return this.sendEmbed(embed);
     }
 

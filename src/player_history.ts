@@ -59,6 +59,11 @@ export class PlayerHistory {
             );
             CREATE INDEX IF NOT EXISTS player_game_results_by_player
                 ON player_game_results (player_id, played_at);
+            CREATE TABLE IF NOT EXISTS excluded_daily_results (
+                game_id TEXT NOT NULL,
+                player_id TEXT NOT NULL,
+                PRIMARY KEY (game_id, player_id)
+            );
         `);
         this.insertRecord = this.database.prepare(`
             INSERT OR IGNORE INTO player_game_results
@@ -67,8 +72,10 @@ export class PlayerHistory {
         `);
         this.findRecords = this.database.prepare(`
             SELECT played_at, game_type, outcome, end_reason, guesses, total_guesses
-            FROM player_game_results
+            FROM player_game_results AS r
             WHERE player_id = ?
+              AND NOT EXISTS (SELECT 1 FROM excluded_daily_results e
+                  WHERE e.game_id = r.game_id AND e.player_id = r.player_id)
             ORDER BY played_at ASC
         `);
         logger.info("Player history database ready");
@@ -113,6 +120,31 @@ export class PlayerHistory {
 
     getPlayerRecords(playerId: string): PlayerGameRecord[] {
         return this.findRecords.all(playerId) as unknown as PlayerGameRecord[];
+    }
+
+    dailyCandidates(player: string, date: string | null, restore: boolean) {
+        return this.database.prepare(`
+            SELECT r.game_id, datetime(r.played_at, '+9 hours') AS jst,
+                   r.end_reason, r.guesses
+            FROM player_game_results r
+            LEFT JOIN excluded_daily_results e USING (game_id, player_id)
+            WHERE r.player_id = ? AND r.game_type = 'daily'
+              AND (e.game_id IS NOT NULL) = ?
+              AND (? IS NULL OR date(r.played_at, '+9 hours') = ?)
+            ORDER BY r.played_at DESC LIMIT 5
+        `).all(player, Number(restore), date, date) as unknown as {
+            game_id: string; jst: string; end_reason: string; guesses: number;
+        }[];
+    }
+
+    setDailyExcluded(player: string, game: string, excluded: boolean): boolean {
+        const sql = excluded
+            ? `INSERT OR IGNORE INTO excluded_daily_results (player_id, game_id)
+               SELECT player_id, game_id FROM player_game_results
+               WHERE player_id = ? AND game_id = ? AND game_type = 'daily'`
+            : "DELETE FROM excluded_daily_results WHERE player_id = ? AND game_id = ?";
+        const result = this.database.prepare(sql).run(player, game) as { changes: number };
+        return result.changes === 1;
     }
 
     close(): void {

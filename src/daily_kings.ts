@@ -1,0 +1,114 @@
+﻿import { SnowflakeUtil, TextBasedChannel, TextChannel } from "discord.js";
+import { Logger } from "tslog";
+import { DAILY_GRID_CHANNEL_ID } from "./channels";
+import { DailyKing, PlayerHistory } from "./player_history";
+
+const badge = /🈂️?(\d+)★/u;
+
+function stars(name: string): bigint {
+    return BigInt(name.match(badge)?.[1] ?? "0");
+}
+
+export function kingNickname(name: string, target = stars(name) + 1n): string {
+    const compact = name.replace(/📸\s*(\d{1,2})\s*★/gu, "📸$1★");
+    const mark = `🈂️${target}★`;
+    if (badge.test(compact)) return compact.replace(badge, mark);
+    const index = compact.includes("📸") ? compact.indexOf("📸") : compact.indexOf("♨");
+    if (index < 0) return compact.trimEnd() + " " + mark;
+    const prefix = compact.slice(0, index).trimEnd();
+    return (prefix ? prefix + " " : "") + mark + " " + compact.slice(index);
+}
+
+function announcement(group: DailyKing[]): string {
+    const { day, score } = group[0];
+    const [year, month, date] = day.split("-").map(Number);
+    const names = group.map(k => `<@${k.player}>さん`).join("、");
+    return `👑 ${year}年${month}月${date}日の「ことばの王様」は${names}です！\n` +
+        `本日の最高記録は **${score}/12**（${score}回で正解）！ おめでとうございます！🎉`;
+}
+
+// On an interrupted send, check Discord before mentioning the winners again.
+async function alreadySent(channel: TextChannel, since: number, text: string): Promise<boolean> {
+    let before: string | undefined;
+    for (;;) {
+        const page = await channel.messages.fetch({ limit: 100, before }, { cache: false });
+        if (page.some(m => m.author.id === channel.client.user?.id && m.content === text)) return true;
+        if (page.size < 100) return false;
+        before = page.last()!.id;
+        if (SnowflakeUtil.timestampFrom(before) < since - 60_000) return false;
+    }
+}
+
+export class DailyKings {
+    private running = false;
+    private selectedThrough?: string;
+    private nextTry = 0;
+
+    constructor(private history: PlayerHistory, private logger: Logger) {}
+
+    async publish(source: TextBasedChannel, today: string): Promise<void> {
+        if (this.running || (today === this.selectedThrough && Date.now() < this.nextTry)) return;
+        this.running = true;
+        try {
+            if (this.selectedThrough !== today) {
+                this.history.selectDailyKings(today);
+                this.selectedThrough = today;
+            }
+            const pending = this.history.pendingKings();
+            if (!pending.length) return;
+            this.nextTry = Date.now() + 15 * 60_000;
+            const channel = await source.client.channels.fetch(DAILY_GRID_CHANNEL_ID);
+            if (channel?.type !== "GUILD_TEXT") throw new Error("Daily grid channel unavailable");
+
+            const posts = pending.filter(k => !k.announced);
+            while (posts.length) {
+                // Leave room for the Japanese text under Discord's message limit.
+                const nextDay = posts.findIndex(k => k.day !== posts[0].day);
+                const group = posts.splice(0, nextDay < 0 ? 60 : Math.min(60, nextDay));
+                try {
+                    const content = announcement(group);
+                    const attempted = group[0].sending;
+                    if (!attempted || !await alreadySent(channel, attempted, content)) {
+                        const now = Date.now();
+                        for (const k of group) k.sending = now;
+                        this.history.saveKings(group);
+                        await channel.send({ content, allowedMentions: { users: group.map(k => k.player) } });
+                    }
+                    for (const k of group) k.announced = 1;
+                    this.history.saveKings(group);
+                } catch (error) {
+                    this.logger.warn("Could not announce daily winners", group[0].day, error);
+                }
+            }
+
+            const blocked = new Set<string>();
+            for (const king of pending) {
+                if (king.applied || blocked.has(king.player)) continue;
+                try {
+                    const member = await channel.guild.members.fetch({ user: king.player, force: true });
+                    const name = member.displayName;
+                    const current = stars(name);
+                    if (king.target === null) {
+                        // Persist the absolute target before editing Discord, so a retry never adds twice.
+                        king.target = String(current + 1n);
+                        this.history.saveKings([king]);
+                    }
+                    if (current < BigInt(king.target)) {
+                        const next = kingNickname(name, BigInt(king.target));
+                        if (Array.from(next).length > 32) throw new Error("Nickname would exceed 32 characters");
+                        await member.setNickname(next, `ことばの王様 ${king.day}`);
+                    }
+                    king.applied = 1;
+                    this.history.saveKings([king]);
+                } catch (error) {
+                    blocked.add(king.player);
+                    this.logger.warn("Could not update winner nickname", king.day, king.player, error);
+                }
+            }
+        } catch (error) {
+            this.logger.warn("Could not process daily kings", error);
+        } finally {
+            this.running = false;
+        }
+    }
+}

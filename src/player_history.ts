@@ -28,6 +28,16 @@ const { DatabaseSync } = require("node:sqlite") as {
 export type PlayerOutcome = "win" | "shared_solve" | "not_solved";
 export type PlayerGameType = "daily" | "practice";
 
+export interface DailyKing {
+    day: string;
+    player: string;
+    score: number;
+    announced: number;
+    sending: number | null;
+    target: string | null;
+    applied: number;
+}
+
 export interface PlayerGameRecord {
     played_at: string;
     game_type: PlayerGameType;
@@ -69,6 +79,16 @@ export class PlayerHistory {
                 game_id TEXT NOT NULL,
                 player_id TEXT NOT NULL,
                 PRIMARY KEY (game_id, player_id)
+            );
+            CREATE TABLE IF NOT EXISTS daily_kings (
+                day TEXT NOT NULL,
+                player TEXT NOT NULL,
+                score INTEGER NOT NULL,
+                announced INTEGER NOT NULL DEFAULT 0,
+                sending INTEGER,
+                target TEXT,
+                applied INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, player)
             );
         `);
         // Move both shared and per-player snapshots without resetting their timers.
@@ -143,6 +163,49 @@ export class PlayerHistory {
             }
             // A completed game must never be restored after a restart.
             if (channelId) this.removeActive(channelId);
+            this.database.exec("COMMIT");
+        } catch (error) {
+            this.database.exec("ROLLBACK");
+            throw error;
+        }
+    }
+
+    // Freeze all ties together before making any Discord requests.
+    selectDailyKings(today: string): void {
+        this.database.prepare(`
+            WITH wins AS (
+                SELECT date(played_at, '+9 hours') AS day, player_id, total_guesses AS score
+                FROM player_game_results r
+                WHERE game_type = 'daily' AND outcome = 'win' AND total_guesses BETWEEN 1 AND 12
+                  AND date(played_at, '+9 hours') >= '2026-12-19'
+                  AND date(played_at, '+9 hours') < ?
+                  AND NOT EXISTS (SELECT 1 FROM excluded_daily_results e
+                      WHERE e.player_id = r.player_id AND e.game_id = r.game_id)
+            ), ranked AS (
+                SELECT *, MIN(score) OVER (PARTITION BY day) AS best FROM wins
+            )
+            INSERT OR IGNORE INTO daily_kings (day, player, score)
+            SELECT day, player_id, score FROM ranked r
+            WHERE score = best AND NOT EXISTS (SELECT 1 FROM daily_kings k WHERE k.day = r.day)
+        `).run(today);
+    }
+
+    pendingKings(): DailyKing[] {
+        return this.database.prepare(`
+            SELECT * FROM daily_kings WHERE announced = 0 OR applied = 0 ORDER BY day, player
+        `).all() as unknown as DailyKing[];
+    }
+
+    saveKings(kings: DailyKing[]): void {
+        const update = this.database.prepare(`
+            UPDATE daily_kings SET announced = ?, sending = ?, target = ?, applied = ?
+            WHERE day = ? AND player = ?
+        `);
+        this.database.exec("BEGIN");
+        try {
+            for (const k of kings) {
+                update.run(k.announced, k.sending, k.target, k.applied, k.day, k.player);
+            }
             this.database.exec("COMMIT");
         } catch (error) {
             this.database.exec("ROLLBACK");

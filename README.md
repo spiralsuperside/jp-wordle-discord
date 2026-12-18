@@ -125,3 +125,21 @@ The bot shows up to five matching records. Only the requesting administrator
 can apply a change by clicking the matching button within 60 seconds.
 This affects personal statistics only. Original records, Discord posts,
 daily distributions, and replay eligibility stay unchanged.
+
+### Daily ことばの王様 awards
+
+Starting with the December 19, 2026 puzzle, the bot announces the lowest
+successful daily guess count and tags every tied winner in channel
+`1336760265013723146` just after midnight Japan time. The first announcement
+is due on December 20 at 00:00 JST. Practice games, excluded results and
+unsolved attempts do not qualify. Days without a solve have no announcement.
+The bot catches up on missed dates at startup. Adjustments after winners are
+selected do not retroactively change awards.
+
+Each winner gets one server nickname star. For example, `花 📸 7 ★` becomes
+`花 🈂️1★ 📸7★`. Existing 🈂️ counts increment in place. New badges go before
+📸, otherwise before ♨, otherwise at the end. The bot needs Manage Nicknames
+and a higher role than the winner. If a name is too long or Discord rejects
+the change, the bot logs the failure and retries every 15 minutes. Check
+`npx pm2 logs jp-wordle-discord` for pending nickname updates. Award progress
+is stored in the `daily_kings` table of the player history database.

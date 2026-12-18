@@ -35,6 +35,7 @@ import { createTitleLogo } from "./renderer";
 import { embedColorForChannel } from "./channels";
 import { lookupAnswerInfo } from "./jisho";
 import { PlayerGameRecord, PlayerHistory } from "./player_history";
+import { DailyKings } from "./daily_kings";
 
 export type GameResult =
     | "revealed"
@@ -63,6 +64,7 @@ export class StatsTracker {
     private channel?: TextBasedChannel;
     private readonly logger: Logger;
     readonly playerHistory: PlayerHistory;
+    private readonly kings: DailyKings;
     private readonly logo: MessageAttachment;
     private readonly dailyStatsPath: string;
     private readonly pendingRoleRevokePath: string;
@@ -76,6 +78,7 @@ export class StatsTracker {
         this.logger = logger;
         this.channel = channel;
         this.playerHistory = new PlayerHistory(logger);
+        this.kings = new DailyKings(this.playerHistory, logger);
         this.logo = createTitleLogo(renderer);
         this.dailyStatsPath = path.join(
             configuration.backup?.folder ?? "./backup",
@@ -517,6 +520,7 @@ export class StatsTracker {
 
     private async publishDueDailySummaries(): Promise<void> {
         const today = japanDateKey();
+        if (this.channel) void this.kings.publish(this.channel, today);
         await this.updateDailyResultsAccess(today);
         this.getDailyDistribution(previousDateKey(today));
         const dates = Object.keys(this.dailyStats)
@@ -579,6 +583,7 @@ export class StatsTracker {
             return;
         }
         this.dailyAccessResetTimer = setTimeout(() => {
+            if (this.channel) void this.kings.publish(this.channel, japanDateKey());
             void this.updateDailyResultsAccess(japanDateKey()).finally(() =>
                 this.scheduleDailyAccessReset(),
             );

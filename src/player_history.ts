@@ -190,6 +190,21 @@ export class PlayerHistory {
         `).run(today);
     }
 
+    kingStreaks(day: string): { player: string; streak: number; winner: number }[] {
+        // Start at each winner's latest title on this day or the previous JST day.
+        return this.database.prepare(`
+            WITH RECURSIVE run(player, last_day, day) AS (
+                SELECT player, MAX(day), MAX(day) FROM daily_kings
+                WHERE day BETWEEN date(?, '-1 day') AND ? GROUP BY player
+                UNION ALL
+                SELECT k.player, r.last_day, k.day FROM run r
+                JOIN daily_kings k ON k.player = r.player AND k.day = date(r.day, '-1 day')
+            )
+            SELECT player, COUNT(*) AS streak, last_day = ? AS winner
+            FROM run GROUP BY player, last_day ORDER BY winner DESC, player
+        `).all(day, day, day) as unknown as { player: string; streak: number; winner: number }[];
+    }
+
     pendingKings(): DailyKing[] {
         return this.database.prepare(`
             SELECT * FROM daily_kings WHERE announced = 0 OR applied = 0 ORDER BY day, player

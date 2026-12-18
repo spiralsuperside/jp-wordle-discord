@@ -1,4 +1,4 @@
-﻿const test = require("node:test");
+const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -76,7 +76,9 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
     await Promise.all([kings.publish(source,"2026-12-20"), kings.publish(source,"2026-12-20")]);
     assert.equal(posts.length, 1);
     assert.deepEqual(posts[0].allowedMentions.users, ["1","2"]);
-    assert.match(posts[0].content, /12月19日の「ことばの王様」.*<@1>.*<@2>.*\n.*3\/12/);
+    assert.match(posts[0].content, /12月19日の「ことばの王様」.*3\/12/s);
+    assert.match(posts[0].content, /<@1>さん（王様1日目）.*<@2>さん（王様1日目）/s);
+    assert.doesNotMatch(posts[0].content, /拍手/);
     assert.deepEqual(names, {1:"花 🈂️1★ 📸7★",2:"松 🈂️10★"});
     assert.equal(errors.length, 2);
     history.close();
@@ -90,6 +92,19 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
     assert.equal(posts.length, 2);
     assert.equal(names[1], "花 🈂️2★ 📸7★");
     assert.equal(errors.length, 2);
+    assert.match(posts[1].content, /<@1>さん（🔥 2日連続）/);
+    assert.match(posts[1].content, /昨日の王様<@2>さんに拍手/);
+    assert.deepEqual(posts[1].allowedMentions.users, ["1", "2"]);
+    assert.equal(names[2], "松 🈂️10★");
+    result("h", "2", "2026-12-21T00:00:00.000Z", 4);
     await kings.publish(source, "2026-12-22");
-    assert.equal(posts.length, 2);
+    assert.match(posts[2].content, /<@2>さん（王様1日目）/);
+    assert.match(posts[2].content, /昨日まで2日間、王座を守った<@1>/);
+    assert.deepEqual(posts[2].allowedMentions.users, ["2","1"]);
+    await kings.publish(source, "2026-12-23");
+    assert.equal(posts.length, 3);
+    result("i", "2", "2026-12-23T00:00:00.000Z", 3);
+    await kings.publish(source, "2026-12-24");
+    assert.match(posts[3].content, /<@2>さん（王様1日目）/);
+    assert.doesNotMatch(posts[3].content, /拍手/);
 });

@@ -136,6 +136,11 @@ unsolved attempts do not qualify. Days without a solve have no announcement.
 The bot catches up on missed dates at startup. Adjustments after winners are
 selected do not retroactively change awards.
 
+Announcements show consecutive JST calendar days as a winner, including ties.
+A day without a win breaks the streak. Previous-day winners who lost the title
+are mentioned once in a separate applause line. Streaks are independent of
+the lifetime star count.
+
 Each winner gets one server nickname star. For example, `花 📸 7 ★` becomes
 `花 🈂️1★ 📸7★`. Existing 🈂️ counts increment in place. New badges go before
 📸, otherwise before ♨, otherwise at the end. The bot needs Manage Nicknames

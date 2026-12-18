@@ -19,12 +19,29 @@ export function kingNickname(name: string, target = stars(name) + 1n): string {
     return (prefix ? prefix + " " : "") + mark + " " + compact.slice(index);
 }
 
-function announcement(group: DailyKing[]): string {
-    const { day, score } = group[0];
+function announcements(history: PlayerHistory, { day, score }: DailyKing) {
     const [year, month, date] = day.split("-").map(Number);
-    const names = group.map(k => `<@${k.player}>さん`).join("、");
-    return `👑 ${year}年${month}月${date}日の「ことばの王様」は${names}です！\n` +
-        `本日の最高記録は **${score}/12**（${score}回で正解）！ おめでとうございます！🎉`;
+    const title = `${year}年${month}月${date}日の「ことばの王様」`;
+    const posts: { content: string; users: string[] }[] = [];
+    for (const row of history.kingStreaks(day)) {
+        const mention = `<@${row.player}>さん`;
+        const streak = row.streak === 1 ? "王様1日目" : `🔥 ${row.streak}日連続`;
+        const former = row.streak === 1 ? "昨日の王様" : `昨日まで${row.streak}日間、王座を守った`;
+        const line = row.winner
+            ? `👑 ${mention}（${streak}）`
+            : `👏 ${former}${mention}に拍手！`;
+        let post = posts[posts.length - 1];
+        if (!post || post.content.length + line.length + 1 > 2000 || post.users.length >= 100) {
+            post = {
+                content: `🏆 ${title}\n本日の最高記録は **${score}/12**（${score}回で正解）！🎉`,
+                users: [],
+            };
+            posts.push(post);
+        }
+        post.content += "\n" + line;
+        post.users.push(row.player);
+    }
+    return posts;
 }
 
 // On an interrupted send, check Discord before mentioning the winners again.
@@ -62,17 +79,18 @@ export class DailyKings {
 
             const posts = pending.filter(k => !k.announced);
             while (posts.length) {
-                // Leave room for the Japanese text under Discord's message limit.
                 const nextDay = posts.findIndex(k => k.day !== posts[0].day);
-                const group = posts.splice(0, nextDay < 0 ? 60 : Math.min(60, nextDay));
+                const group = posts.splice(0, nextDay < 0 ? posts.length : nextDay);
                 try {
-                    const content = announcement(group);
                     const attempted = group[0].sending;
-                    if (!attempted || !await alreadySent(channel, attempted, content)) {
+                    if (!attempted) {
                         const now = Date.now();
                         for (const k of group) k.sending = now;
                         this.history.saveKings(group);
-                        await channel.send({ content, allowedMentions: { users: group.map(k => k.player) } });
+                    }
+                    for (const { content, users } of announcements(this.history, group[0])) {
+                        if (attempted && await alreadySent(channel, attempted, content)) continue;
+                        await channel.send({ content, allowedMentions: { users } });
                     }
                     for (const k of group) k.announced = 1;
                     this.history.saveKings(group);

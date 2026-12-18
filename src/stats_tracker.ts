@@ -23,6 +23,7 @@ import {
 import {
     DAILY_COMPLETED_ROLE_ID,
     DAILY_GRID_CHANNEL_ID,
+    DAILY_PUZZLE_CHANNEL_ID,
     GAME_RESULTS_CHANNEL_ID,
 } from "./channels";
 import { CharResult, Result } from "./interfaces";
@@ -247,7 +248,7 @@ export class StatsTracker {
                         .setAuthor({ name: player.text, iconURL: player.iconURL })
                         .setDescription(grid);
                     await channel.send({
-                        content: `<@${resultPlayerId}> ${score}`,
+                        content: `<#${DAILY_PUZZLE_CHANNEL_ID}> 結果発表 <@${resultPlayerId}> ${score}`,
                         allowedMentions: { users: [resultPlayerId] },
                         embeds: [embed],
                     });

@@ -54,10 +54,17 @@ test("shared channel isolates practice inputs, recovery and ending a game", asyn
     send("222", "たんぽぽ");
     games.forEach(g => clearTimeout(g.inactiveTimeout));
     tracker.playerHistory.close();
+    // Simulate moving two existing games from the old practice channel.
+    const db = new (require("node:sqlite").DatabaseSync)(path.join(folder, "player-history.sqlite"));
+    db.exec(`UPDATE active_games SET
+        channel_id = '1578773030585507941:' || json_extract(snapshot, '$.owner'),
+        snapshot = json_set(snapshot, '$.channelId', '1578773030585507941')`);
+    db.close();
     tracker.playerHistory = new PlayerHistory(logger);
     parser = new CommandParser(logger);
     const saved = tracker.playerHistory.activeGames();
     assert.equal(saved.length, 2);
+    assert.ok(saved.every(s => s.channelId === "1583404014207242320"));
     for (const s of saved) start(s.owner, s);
     send("111", "ぬける");
     const next = start("111");
@@ -65,6 +72,7 @@ test("shared channel isolates practice inputs, recovery and ending a game", asyn
     send("111", "ひまわり");
     send("222", "たんぽぽ");
     assert.equal(next.guessCount, 1);
+    assert.equal(tracker.playerHistory.activeGames().length, 2);
     const other = tracker.playerHistory.activeGames().find(s => s.owner === "222");
     assert.equal(other.attempts, 3);
     assert.equal(other.word.word, "ひまわり");

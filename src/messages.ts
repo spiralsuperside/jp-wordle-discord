@@ -283,9 +283,6 @@ export class Messages {
     }
 
     gameStarted(length: number, extras: FeedbackExtras) {
-        const hint = this.channel.id === PRACTICE_CHANNEL_ID
-            ? `\nひらがな4文字をそのまま送ってください（例：あさがお）。\n${PRACTICE_IDLE_MINUTES}分間操作がないと終了します。「こたえ」で答えを表示できます。`
-            : "";
         const emptyArray = new Array(length).fill({
             character: " ",
             result: Result.Wrong,
@@ -295,7 +292,7 @@ export class Messages {
                 emptyArray,
                 `言葉を当てられるでしょうか？最初の推測は${userMention(
                     extras.nextPlayer,
-                )} さんです。` + hint,
+                )} さんです。`,
                 this.createAttemptsLeftFooter(
                     extras.guessCount,
                     extras.maxGuessCount,
@@ -304,7 +301,7 @@ export class Messages {
         } else {
             this.feedbackInternal(
                 emptyArray,
-                this.practiceOwner ? "あなたの問題です。" + hint : "みんなで言葉を当てましょう！",
+                this.practiceOwner ? "ひらがな4文字を送ってください（例：あさがお）。" : "みんなで言葉を当てましょう！",
                 this.createAttemptsLeftFooter(
                     extras.guessCount,
                     extras.maxGuessCount,
@@ -517,27 +514,17 @@ export class Messages {
         return this.sendMessage(
             MessageType.normal,
             "練習を続けましょう",
-            `残り${remaining}回です。ひらがな4文字を送ってください。「こたえ」で答えを表示、「ぬける」で終了します。`,
+            `残り${remaining}回です。続けて回答してください。`,
         );
-    }
-
-    dailyPracticeLobby(date: string): Promise<Message> {
-        const embed = new MessageEmbed()
-            .setColor(this.channelEmbedColor())
-            .setTitle("練習 · 同じチャンネルで、ひとりずつ別の問題")
-            .setDescription(
-                "他の人が遊んでいても、いつでも始められます。問題と残り回数は一人ずつ別です。推測と答えは全員に見えます。",
-            )
-            .addField("遊び方", "ひらがな4文字（例：`あさがお`）を送って、12回以内に当てましょう。自分の名前が付いた返信を見てください。")
-            .addField("練習中", `「かいし」で残り回数を確認、「こたえ」で答えを表示、「ぬける」で終了。操作がないまま${PRACTICE_IDLE_MINUTES}分で終了します。`)
-            .setFooter({ text: `${date} · 練習は毎日の成績に含まれません` });
-        return this.sendEmbed(embed);
     }
 
     private createAttemptsLeftFooter(
         guessCount: number,
         maxAttempts?: number,
     ): EmbedFooterData {
+        if (this.practiceOwner && maxAttempts !== undefined) {
+            return { text: `残り${maxAttempts - guessCount}回 · ${PRACTICE_IDLE_MINUTES}分間入力がないと終了` };
+        }
         if (undefined !== maxAttempts) {
             return {
                 text: `${

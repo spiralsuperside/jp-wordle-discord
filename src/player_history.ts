@@ -71,11 +71,14 @@ export class PlayerHistory {
                 PRIMARY KEY (game_id, player_id)
             );
         `);
-        // Preserve the old shared practice round under its owner's key.
+        // Move both shared and per-player snapshots without resetting their timers.
         this.database.prepare(`
-            UPDATE active_games SET channel_id = channel_id || ':' || json_extract(snapshot, '$.owner')
-            WHERE channel_id = ?
-        `).run(PRACTICE_CHANNEL_ID);
+            UPDATE active_games
+            SET channel_id = ? || ':' || json_extract(snapshot, '$.owner'),
+                snapshot = json_set(snapshot, '$.channelId', ?)
+            WHERE json_extract(snapshot, '$.channelId') = '1578773030585507941'
+               OR channel_id = ?
+        `).run(PRACTICE_CHANNEL_ID, PRACTICE_CHANNEL_ID, PRACTICE_CHANNEL_ID);
         this.insertRecord = this.database.prepare(`
             INSERT OR IGNORE INTO player_game_results
                 (game_id, player_id, played_at, game_type, outcome, end_reason, guesses, total_guesses)

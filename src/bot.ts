@@ -10,8 +10,6 @@ import {
     TextBasedChannel,
     TextChannel,
 } from "discord.js";
-import * as fs from "fs";
-import * as path from "path";
 import { Logger } from "tslog";
 
 import { CommandParser } from "./commands";
@@ -29,7 +27,6 @@ import {
     PRACTICE_CHANNEL_ID,
 } from "./channels";
 import { japanDateKey } from "./daily_clock";
-import { millisecondsUntilJapanMidnight } from "./daily_clock";
 import { Messages } from "./messages";
 import { Basic as Renderer } from "./renderer";
 import { SettingsDb } from "./settings_db";
@@ -53,7 +50,6 @@ class Bot {
     private readonly renderer: Renderer;
 
     private statusUpdateTimer?: ReturnType<typeof setTimeout> = undefined;
-    private practiceLobbyTimer?: ReturnType<typeof setTimeout>;
     private readonly statsTracker: StatsTracker;
 
     constructor(client: Client) {
@@ -122,9 +118,6 @@ class Bot {
         if (undefined !== this.statusUpdateTimer) {
             clearTimeout(this.statusUpdateTimer);
         }
-        if (undefined !== this.practiceLobbyTimer) {
-            clearTimeout(this.practiceLobbyTimer);
-        }
         this.globalSettingsDb.shutdown();
     }
 
@@ -180,8 +173,6 @@ class Bot {
         }
         await this.restoreGames().catch(error => this.logger.error("Recovery failed", error));
         await this.ensureDailyPuzzleMessage();
-        await this.ensureDailyPracticeLobby();
-        this.scheduleDailyPracticeLobby();
     }
 
     private async restoreGames(): Promise<void> {
@@ -256,65 +247,6 @@ class Bot {
             }
         }
         if (pending.size) this.logger.warn("Unresolved daily games", pending.size);
-    }
-
-    private async ensureDailyPracticeLobby(): Promise<void> {
-        try {
-            const channel = await this.client.channels.fetch(PRACTICE_CHANNEL_ID);
-            if (!channel || channel.type !== "GUILD_TEXT") {
-                this.logger.error("Practice channel is not a text channel");
-                return;
-            }
-
-            const date = japanDateKey();
-            const statePath = path.join(
-                configuration.backup?.folder ?? "./backup",
-                "practice-lobby-post.json",
-            );
-            if (fs.existsSync(statePath)) {
-                try {
-                    const previous = JSON.parse(
-                        fs.readFileSync(statePath, "utf8"),
-                    ) as { date?: string; messageId?: string };
-                    if (previous.date === date && previous.messageId) {
-                        const existing = await channel.messages
-                            .fetch(previous.messageId)
-                            .catch(() => null);
-                        if (existing?.content.includes("自分の練習")) return;
-                    }
-                } catch (error) {
-                    this.logger.warn("Could not read practice lobby post state", error);
-                }
-            }
-
-            const lobby = new Messages(
-                this.renderer,
-                channel as TextChannel,
-                this.logger.getChildLogger(),
-            );
-            const message = await lobby.dailyPracticeLobby(date);
-            if (!message || !message.id) return;
-
-            fs.mkdirSync(path.dirname(statePath), { recursive: true });
-            fs.writeFileSync(
-                statePath,
-                JSON.stringify({ date, messageId: message.id }, null, 2),
-                "utf8",
-            );
-        } catch (error) {
-            this.logger.error("Could not post daily practice lobby", error);
-        }
-    }
-
-    private scheduleDailyPracticeLobby(): void {
-        if (undefined !== this.practiceLobbyTimer) {
-            clearTimeout(this.practiceLobbyTimer);
-        }
-        this.practiceLobbyTimer = setTimeout(() => {
-            void this.ensureDailyPracticeLobby().finally(() =>
-                this.scheduleDailyPracticeLobby(),
-            );
-        }, millisecondsUntilJapanMidnight() + 1000);
     }
 
     private async ensureDailyPuzzleMessage(): Promise<void> {

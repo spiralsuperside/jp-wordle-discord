@@ -136,7 +136,12 @@ unsolved attempts do not qualify. Days without a solve have no announcement.
 The bot catches up on missed dates at startup. Adjustments after winners are
 selected do not retroactively change awards.
 
-Announcements show consecutive JST calendar days as a winner, including ties.
+Announcements distinguish first titles (初戴冠), returning champions (王座奪還)
+and consecutive title days, including ties. Winners with seven or more
+consecutive daily puzzles also get a gameplay streak (連続挑戦). Each JST
+puzzle counts once with at least one valid guess, even without a solve.
+Practice and excluded results do not count. Earlier gameplay can count
+toward participation even before the first title date.
 A day without a win breaks the streak. Previous-day winners who lost the title
 are mentioned once in a separate applause line. Streaks are independent of
 the lifetime star count.

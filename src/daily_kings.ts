@@ -25,10 +25,14 @@ function announcements(history: PlayerHistory, { day, score }: DailyKing) {
     const posts: { content: string; users: string[] }[] = [];
     for (const row of history.kingStreaks(day)) {
         const mention = `<@${row.player}>さん`;
-        const streak = row.streak === 1 ? "王様1日目" : `🔥 ${row.streak}日連続`;
+        const titleStatus = row.streak > 1
+            ? `🔥 王様${row.streak}日連続`
+            : row.prior ? "王座奪還！" : "✨ 初戴冠！";
+        const played = row.winner ? history.dailyPlayStreak(row.player, day) : 0;
+        const participation = played >= 7 ? ` 📅 ${played}日連続挑戦` : "";
         const former = row.streak === 1 ? "昨日の王様" : `昨日まで${row.streak}日間、王座を守った`;
         const line = row.winner
-            ? `👑 ${mention}（${streak}）`
+            ? `👑 ${mention}（${titleStatus}${participation}）`
             : `👏 ${former}${mention}に拍手！`;
         let post = posts[posts.length - 1];
         if (!post || post.content.length + line.length + 1 > 2000 || post.users.length >= 100) {

@@ -1,3 +1,4 @@
+import { previousDateKey } from "./daily_clock";
 import { gameKey, PRACTICE_CHANNEL_ID } from "./channels";
 import { randomUUID } from "crypto";
 import * as fs from "fs";
@@ -99,10 +100,14 @@ export class PlayerHistory {
             WHERE json_extract(snapshot, '$.channelId') = '1578773030585507941'
                OR channel_id = ?
         `).run(PRACTICE_CHANNEL_ID, PRACTICE_CHANNEL_ID, PRACTICE_CHANNEL_ID);
+        const columns = this.database.prepare("PRAGMA table_info(player_game_results)").all();
+        if (!columns.some(column => column.name === "puzzle_date")) {
+            this.database.exec("ALTER TABLE player_game_results ADD COLUMN puzzle_date TEXT");
+        }
         this.insertRecord = this.database.prepare(`
             INSERT OR IGNORE INTO player_game_results
-                (game_id, player_id, played_at, game_type, outcome, end_reason, guesses, total_guesses)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (game_id, player_id, played_at, game_type, outcome, end_reason, guesses, total_guesses, puzzle_date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         this.findRecords = this.database.prepare(`
             SELECT played_at, game_type, outcome, end_reason, guesses, total_guesses
@@ -138,6 +143,7 @@ export class PlayerHistory {
         guessCounts: Map<string, number>,
         totalGuesses: number,
         channelId?: string,
+        puzzleDate?: string,
     ): void {
         const gameId = randomUUID();
         const playedAt = new Date().toISOString();
@@ -159,6 +165,7 @@ export class PlayerHistory {
                     endReason,
                     guessCounts.get(playerId) ?? 0,
                     totalGuesses,
+                    puzzleDate ?? null,
                 );
             }
             // A completed game must never be restored after a restart.
@@ -190,7 +197,30 @@ export class PlayerHistory {
         `).run(today);
     }
 
-    kingStreaks(day: string): { player: string; streak: number; winner: number }[] {
+    dailyPlayStreak(player: string, day: string): number {
+        // Older records only have a finish time. Daily timeouts occur after midnight.
+        const days = this.database.prepare(`
+            SELECT DISTINCT COALESCE(puzzle_date,
+                date(played_at, '+9 hours', CASE WHEN end_reason = 'タイムアウト'
+                     THEN '-1 day' ELSE '0 days' END)) AS played
+            FROM player_game_results r
+            WHERE player_id = ? AND game_type = 'daily' AND guesses > 0
+              AND NOT EXISTS (SELECT 1 FROM excluded_daily_results e
+                  WHERE e.player_id = r.player_id AND e.game_id = r.game_id)
+            ORDER BY played DESC
+        `).all(player);
+        let streak = 0;
+        for (const row of days) {
+            const played = String(row.played);
+            if (played > day) continue;
+            if (played !== day) break;
+            streak++;
+            day = previousDateKey(day);
+        }
+        return streak;
+    }
+
+    kingStreaks(day: string): { player: string; streak: number; winner: number; prior: number }[] {
         // Start at each winner's latest title on this day or the previous JST day.
         return this.database.prepare(`
             WITH RECURSIVE run(player, last_day, day) AS (
@@ -200,9 +230,11 @@ export class PlayerHistory {
                 SELECT k.player, r.last_day, k.day FROM run r
                 JOIN daily_kings k ON k.player = r.player AND k.day = date(r.day, '-1 day')
             )
-            SELECT player, COUNT(*) AS streak, last_day = ? AS winner
+            SELECT player, COUNT(*) AS streak, last_day = ? AS winner,
+                   EXISTS (SELECT 1 FROM daily_kings k
+                           WHERE k.player = run.player AND k.day < run.last_day) AS prior
             FROM run GROUP BY player, last_day ORDER BY winner DESC, player
-        `).all(day, day, day) as unknown as { player: string; streak: number; winner: number }[];
+        `).all(day, day, day) as unknown as { player: string; streak: number; winner: number; prior: number }[];
     }
 
     pendingKings(): DailyKing[] {

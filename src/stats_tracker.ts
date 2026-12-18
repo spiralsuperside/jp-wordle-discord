@@ -175,6 +175,7 @@ export class StatsTracker {
                     playerGuessCounts,
                     totalGuesses,
                     channelId,
+                    dailyDate,
                 );
             } catch (error) {
                 this.logger.warn("Could not save player game history", error);

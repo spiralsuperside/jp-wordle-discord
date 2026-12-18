@@ -35,7 +35,7 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
         fs.unlinkSync(file);
         fs.rmdirSync(folder);
     });
-    const add = db.prepare("INSERT INTO player_game_results VALUES (?,?,?,?,?,?,?,?)");
+    const add = db.prepare("INSERT INTO player_game_results VALUES (?,?,?,?,?,?,?,?,NULL)");
     function result(key, player, time, score, mode = "daily", outcome = "win") {
         add.run(key, player, time, mode, outcome, "", score, score);
     }
@@ -49,6 +49,12 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
     result("f", "6", start, 2);
     history.setDailyExcluded("6", "f", true);
     result("g", "1", "2026-12-19T15:00:00.000Z", 2);
+    for (let day = 13; day <= 18; day++) {
+        result("before" + day, "1", `2026-12-${day}T00:00:00Z`, 6, "daily", "not_solved");
+        result("also" + day, "2", `2026-12-${day}T00:00:00Z`, 6, "daily", "not_solved");
+    }
+    history.setDailyExcluded("2", "also13", true);
+    result("practice", "2", "2026-12-13T00:00:00Z", 4, "practice");
     const names = {1: "花 📸 7 ★", 2: "松 🈂️9★"};
     const posts = [];
     const channel = {
@@ -77,7 +83,7 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
     assert.equal(posts.length, 1);
     assert.deepEqual(posts[0].allowedMentions.users, ["1","2"]);
     assert.match(posts[0].content, /12月19日の「ことばの王様」.*3\/12/s);
-    assert.match(posts[0].content, /<@1>さん（王様1日目）.*<@2>さん（王様1日目）/s);
+    assert.match(posts[0].content, /<@1>さん（✨ 初戴冠！ 📅 7日連続挑戦）.*<@2>さん（✨ 初戴冠！）/s);
     assert.doesNotMatch(posts[0].content, /拍手/);
     assert.deepEqual(names, {1:"花 🈂️1★ 📸7★",2:"松 🈂️10★"});
     assert.equal(errors.length, 2);
@@ -92,19 +98,19 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
     assert.equal(posts.length, 2);
     assert.equal(names[1], "花 🈂️2★ 📸7★");
     assert.equal(errors.length, 2);
-    assert.match(posts[1].content, /<@1>さん（🔥 2日連続）/);
+    assert.match(posts[1].content, /<@1>さん（🔥 王様2日連続 📅 8日連続挑戦）/);
     assert.match(posts[1].content, /昨日の王様<@2>さんに拍手/);
     assert.deepEqual(posts[1].allowedMentions.users, ["1", "2"]);
     assert.equal(names[2], "松 🈂️10★");
     result("h", "2", "2026-12-21T00:00:00.000Z", 4);
     await kings.publish(source, "2026-12-22");
-    assert.match(posts[2].content, /<@2>さん（王様1日目）/);
+    assert.match(posts[2].content, /<@2>さん（王座奪還！）/);
     assert.match(posts[2].content, /昨日まで2日間、王座を守った<@1>/);
     assert.deepEqual(posts[2].allowedMentions.users, ["2","1"]);
     await kings.publish(source, "2026-12-23");
     assert.equal(posts.length, 3);
     result("i", "2", "2026-12-23T00:00:00.000Z", 3);
     await kings.publish(source, "2026-12-24");
-    assert.match(posts[3].content, /<@2>さん（王様1日目）/);
+    assert.match(posts[3].content, /<@2>さん（王座奪還！）/);
     assert.doesNotMatch(posts[3].content, /拍手/);
 });

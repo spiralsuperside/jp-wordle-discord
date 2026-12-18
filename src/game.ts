@@ -23,6 +23,8 @@ import { PRACTICE_CHANNEL_ID } from "./channels";
 import { millisecondsUntilJapanMidnight, japanDateKey } from "./daily_clock";
 
 const MAX_INACTIVE_TIME = 180000;
+export const PRACTICE_IDLE_MINUTES = 30;
+export const PRACTICE_TURN_MINUTES = 10;
 
 export enum Mode {
     Turns = "turns",
@@ -81,6 +83,7 @@ export class Game {
         tracker: StatsTracker,
         players: Snowflake[] = [player],
         dailyPuzzleDate?: string,
+        quickStart = false,
     ) {
         this.logger = logger;
         this.state = State.Setup;
@@ -119,12 +122,10 @@ export class Game {
 
         this.setupListeners(commandParser);
 
-        if (undefined === this.dailyPuzzleDate) {
-            this.messages.lobbyText(
-                this.owner,
-                this.options,
-                this.channel.id !== PRACTICE_CHANNEL_ID,
-            );
+        if (quickStart && channel.id === PRACTICE_CHANNEL_ID) {
+            this.start();
+        } else if (undefined === this.dailyPuzzleDate) {
+            this.messages.lobbyText(this.owner, this.options);
         }
 
         this.resetInactivityTimer();
@@ -514,6 +515,7 @@ export class Game {
 
                 this.players.forEach((player) => this.roundParticipants.add(player));
                 this.state = State.Running;
+                this.resetInactivityTimer();
 
                 if (Mode.Turns === this.options.mode) {
                     this.messages.gameStarted(this.word.word.length, {
@@ -654,6 +656,7 @@ export class Game {
         this.playerGuessCounts.clear();
         this.guessRows.length = 0;
         this.state = State.Setup;
+        this.resetInactivityTimer();
 
         this.messages.lobbyText(this.owner, this.options);
     }
@@ -673,10 +676,13 @@ export class Game {
     private resetInactivityTimer() {
         clearTimeout(this.inactiveTimeout);
 
+        const activePractice =
+            this.channel.id === PRACTICE_CHANNEL_ID && this.state === State.Running;
+        const idleLimit = activePractice ? PRACTICE_IDLE_MINUTES * 60_000 : MAX_INACTIVE_TIME;
         this.inactiveTimeout = setTimeout(
             () => this.cancelDueToInactivity(),
             undefined === this.dailyPuzzleDate
-                ? MAX_INACTIVE_TIME
+                ? idleLimit
                 : millisecondsUntilJapanMidnight(),
         );
     }
@@ -716,9 +722,11 @@ export class Game {
             clearTimeout(this.turnTimeout);
         }
 
+        const practice = this.channel.id === PRACTICE_CHANNEL_ID;
+        if (practice && this.players.length < 2) return;
         this.turnTimeout = setTimeout(
             () => this.playerTimedOut(),
-            this.options.turnTimeout,
+            practice ? PRACTICE_TURN_MINUTES * 60_000 : this.options.turnTimeout,
         );
     }
 
@@ -740,6 +748,8 @@ export class Game {
     }
 
     private playerTimedOut() {
+        if (this.state !== State.Running) return;
+        if (this.channel.id === PRACTICE_CHANNEL_ID && this.players.length < 2) return;
         // in theory, this method should not be triggered while in Mode.Free,
         // but just to make sure
         if (Mode.Turns === this.options.mode) {

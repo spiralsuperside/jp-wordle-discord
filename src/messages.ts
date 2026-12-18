@@ -19,7 +19,7 @@ import {
 import { Logger } from "tslog";
 
 import { version } from "../package.json";
-import { Mode, Options, generateResult } from "./game";
+import { Mode, Options, generateResult, PRACTICE_IDLE_MINUTES, PRACTICE_TURN_MINUTES } from "./game";
 import { CharResult, Result } from "./interfaces";
 import {
     LengthRange,
@@ -130,7 +130,7 @@ export class Messages {
     private modeExplanation(mode: Mode) {
         switch (mode) {
             case Mode.Turns:
-                return `ゲーム開始前に「さんか」と入力して参加してください。参加者が順番に推測し、各ターンに制限時間があります。`;
+                return `ゲーム開始前に「さんか」と入力して参加してください。2人以上なら1人${PRACTICE_TURN_MINUTES}分。時間切れで1回分を使い、次の人に交代します。`;
             case Mode.Free:
                 return `チャンネルにいる誰でも自由に推測できます。同じ答えをみんなで協力して当てます。`;
             default:
@@ -282,6 +282,9 @@ export class Messages {
     }
 
     gameStarted(length: number, extras: FeedbackExtras) {
+        const hint = this.channel.id === PRACTICE_CHANNEL_ID
+            ? `\nひらがな4文字をそのまま送ってください（例：あさがお）。\n${PRACTICE_IDLE_MINUTES}分間操作がないと終了します。オーナーは「こたえ」で答えを表示できます。`
+            : "";
         const emptyArray = new Array(length).fill({
             character: " ",
             result: Result.Wrong,
@@ -291,7 +294,7 @@ export class Messages {
                 emptyArray,
                 `言葉を当てられるでしょうか？最初の推測は${userMention(
                     extras.nextPlayer,
-                )} さんです。`,
+                )} さんです。` + hint,
                 this.createAttemptsLeftFooter(
                     extras.guessCount,
                     extras.maxGuessCount,
@@ -300,7 +303,7 @@ export class Messages {
         } else {
             this.feedbackInternal(
                 emptyArray,
-                "みんなで言葉を当てましょう！",
+                "みんなで言葉を当てましょう！" + hint,
                 this.createAttemptsLeftFooter(
                     extras.guessCount,
                     extras.maxGuessCount,
@@ -509,84 +512,27 @@ export class Messages {
     dailyPracticeLobby(date: string): Promise<Message> {
         const embed = new MessageEmbed()
             .setColor(this.channelEmbedColor())
-            .setTitle("今日のことば・練習ロビー")
+            .setTitle("練習 · 4文字のことばを当てよう")
             .setDescription(
-                "ここは練習用チャンネルです。毎日の共通パズルとは別に、何度でも遊べます。",
+                "ゲームがないときは **`かいし`** で自由参加の練習をスタート。\nひらがな4文字（例：`あさがお`）を送って、みんなで12回以内に当てよう！",
             )
-            .addField(
-                "始め方",
-                "「ことば」と入力するとロビーが表示されます。「かいし」でゲームを始めます。",
-            )
-            .addField(
-                "遊び方",
-                "4かなの言葉を12回以内に当ててください。推測と答えはこのチャンネルの全員に共有されます。",
-            )
-            .addField(
-                "コマンド",
-                "順番制で遊ぶときは開始前に「さんか」。答えを見るときは「こたえ」、途中で抜けるときは「ぬける」。",
-            )
-            .addField(
-                "個人の成績",
-                "「せいせき」と入力すると、これまでの記録を確認できます。",
-            )
-            .setFooter({ text: `${date} · 日本時間` });
+            .addField("順番に遊ぶには", "`ことば` でロビーを開き、オーナーが `じゅんばん` を選びます。他の人が `さんか` したら、オーナーが `かいし`。")
+            .addField("練習中", `操作がないまま${PRACTICE_IDLE_MINUTES}分で終了。順番制で2人以上なら1人${PRACTICE_TURN_MINUTES}分です。\n推測と答えは全員に見えます。毎日の問題とは別に何度でも遊べます。`)
+            .setFooter({ text: `${date} · せいせき で自分の記録を確認` });
         return this.sendEmbed(embed);
     }
 
-    lobbyText(
-        owner: Snowflake,
-        options: Options,
-        threadsAvailable = true,
-    ): Promise<Message | undefined> {
-        if (this.channel.id !== PRACTICE_CHANNEL_ID) {
-            return Promise.resolve(undefined);
-        }
+    lobbyText(owner: Snowflake, options: Options): Promise<Message | undefined> {
+        if (this.channel.id !== PRACTICE_CHANNEL_ID) return Promise.resolve(undefined);
+        const mode = options.mode === Mode.Turns ? "順番制" : "自由参加";
         const embed = new MessageEmbed()
-                .setColor(this.channelEmbedColor())
-                .setTitle("ロビー")
-                .setDescription(
-                    `ようこそ！新しいゲームは「ことば」と入力して始めます。このゲームのオーナーは${userMention(
-                        owner,
-                    )}です。「かいし」と入力するとゲームを始めます。`,
-                )
-                .addField(
-                    "モード",
-                    `現在は${options.mode === Mode.Turns ? "順番制" : "自由参加"}です。${this.modeExplanation(
-                        options.mode,
-                    )}\n切り替え: 「じゅんばん」または「じゆう」`,
-                )
-                .addField(
-                    "参加",
-                    `順番制では、ゲーム開始前に「さんか」と入力してください。`,
-                )
-                .addField(
-                    "退出",
-                    `いつでも「ぬける」と入力してゲームから抜けられます。`,
-                )
-                .addField(
-                    "遊び方",
-                    "4かなの言葉を12回以内に当ててください。答えはこのチャンネルの全員で共有します。",
-                )
-                .addField(
-                    "答えを見る",
-                    "ゲーム中、オーナーが「こたえ」と入力すると答えを表示して終了します。勝者なしとして記録されます。",
-                )
-                .addField(
-                    "個人の成績",
-                    "「せいせき」と入力すると、これまでのプレイ数・正解率・連勝数を確認できます。",
-                )
-                ;
-
-        if (threadsAvailable) {
-            embed.addField(
-                "スレッド",
-                `新しいゲームは${
-                    options.useThreads
-                        ? "専用スレッドで始まります"
-                        : "このチャンネルで始まります"
-                }。「すれっど」と入力すると切り替えられます。`,
-            );
-        }
+            .setColor(this.channelEmbedColor())
+            .setTitle(`練習ロビー · ${mode}`)
+            .setDescription(
+                `${userMention(owner)} さん、**` + "`かいし`" + `** で始めましょう！\n${this.modeExplanation(options.mode)}`,
+            )
+            .addField("オーナーの操作", "開始前に `じゆう` または `じゅんばん` でモードを変更。ゲーム中は `こたえ` で答えを表示して終了します。")
+            .setFooter({ text: "ぬける で退出 · せいせき で記録を確認 · ロビーは操作なしで3分後に終了" });
         return this.sendEmbed(embed);
     }
 

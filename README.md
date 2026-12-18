@@ -105,7 +105,7 @@ The bot uses three configured channels:
 
 The daily puzzle changes at midnight Japan time (JST). In either game, `こたえ` reveals the answer and its meaning; `ぬける` exits. Practice mode also supports `さんか`, `じゅんばん`, and `じゆう`.
 
-Type `せいせき` or `きろく` to post your personal historical summary in the current channel. It includes play and win totals, win rate, streaks, and guess-count ranges.
+Type `せいせき` or `きろく` to post your personal daily puzzle summary in the current channel. Practice games are excluded from all statistics and recent results. It includes play and win totals, win rate, streaks, and guess-count ranges.
 
 The default solution list contains 8,273 four-kana entries; the accepted-guess list contains 36,021 entries. Both are in `lists/jp/` and can be edited in the same JSON format as the included lists.
 

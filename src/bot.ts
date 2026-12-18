@@ -78,6 +78,13 @@ class Bot {
         this.globalSettingsDb.restore();
         this.globalSettingsDb.start();
 
+        this.commandParser.registerGlobalListener(/!start|かいし/, (channel, user) => {
+            if (channel.id !== PRACTICE_CHANNEL_ID) return false;
+            const game = this.activeGames.get(channel.id);
+            // Existing lobbies keep their owner and mode checks.
+            if (game && game.getState() !== State.Ended) return false;
+            return this.createGame(channel, user, new Options(), undefined, true);
+        });
         this.commandParser.registerGlobalListener(/!wordle|ことば/, (channel, user) =>
             channel.id === PRACTICE_CHANNEL_ID
                 ? this.wakeUp(channel, user)
@@ -464,6 +471,15 @@ class Bot {
     }
 
     private messageCreate(message: Message) {
+        if (/^!(removegame|restoregame)\b/i.test(message.content)) {
+            if (message.channelId === GAME_RESULTS_CHANNEL_ID &&
+                !message.author.bot && message.member?.permissions.has("ADMINISTRATOR")) {
+                void this.statsTracker.manageDailyResult(message).catch((error) =>
+                    this.logger.error("Could not manage daily result", error),
+                );
+            }
+            return;
+        }
         this.commandParser.messageReceived(message);
     }
 
@@ -472,6 +488,7 @@ class Bot {
         player: Snowflake,
         options: Options,
         dailyPuzzleDate?: string,
+        quickStart = false,
     ): boolean {
         const game = this.activeGames.get(channel.id);
         if (undefined === game || State.Ended === game.getState()) {
@@ -489,6 +506,7 @@ class Bot {
                     this.statsTracker,
                     [player],
                     dailyPuzzleDate,
+                    quickStart,
                 ),
             );
 

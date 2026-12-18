@@ -1,5 +1,8 @@
 import { codeBlock } from "@discordjs/builders";
 import {
+    Message,
+    MessageActionRow,
+    MessageButton,
     MessageAttachment,
     MessageEmbed,
     Permissions,
@@ -17,7 +20,11 @@ import {
     millisecondsUntilJapanMidnight,
     previousDateKey,
 } from "./daily_clock";
-import { DAILY_COMPLETED_ROLE_ID, GAME_RESULTS_CHANNEL_ID } from "./channels";
+import {
+    DAILY_COMPLETED_ROLE_ID,
+    DAILY_GRID_CHANNEL_ID,
+    GAME_RESULTS_CHANNEL_ID,
+} from "./channels";
 import { CharResult, Result } from "./interfaces";
 import { WordWithDetails } from "./list_manager";
 import { Renderer } from "./interfaces";
@@ -209,6 +216,37 @@ export class StatsTracker {
                       : { text: "プレイヤー" };
               })()
             : Promise.resolve(undefined);
+        const score = typeof result === "number" ? `${result}/12` : "X/12";
+        if (
+            resultPlayerId &&
+            guessRows.length &&
+            (typeof result === "number" || result === "guessesExhausted")
+        ) {
+            const grid = guessRows
+                .map((row) =>
+                    row.map((cell) => resultEmoji.get(cell.result) ?? "⬛").join(""),
+                )
+                .join("\n");
+            void Promise.all([
+                resultsChannel.client.channels.fetch(DAILY_GRID_CHANNEL_ID),
+                playerFooter,
+            ])
+                .then(async ([channel, player]) => {
+                    if (!channel?.isText() || !player) {
+                        throw new Error("Daily grid channel or player unavailable");
+                    }
+                    const embed = new MessageEmbed()
+                        .setColor(embedColorForChannel(GAME_RESULTS_CHANNEL_ID))
+                        .setAuthor({ name: player.text, iconURL: player.iconURL })
+                        .setDescription(grid);
+                    await channel.send({
+                        content: `<@${resultPlayerId}> ${score}`,
+                        allowedMentions: { users: [resultPlayerId] },
+                        embeds: [embed],
+                    });
+                })
+                .catch((error) => this.logger.warn("Could not post daily grid", error));
+        }
         const dailyAccessPromise =
             dailyDate === japanDateKey()
                 ? this.syncDailyResultsRole(
@@ -216,7 +254,7 @@ export class StatsTracker {
                       this.dailyStats[dailyDate]?.completedUserIds ?? [],
                   )
                 : Promise.resolve();
-        const shareText = `ことば ${dailyDate} ${typeof result === "number" ? `${result}/12` : "X/12"}\n${guessRows
+        const shareText = `ことば ${dailyDate} ${score}\n${guessRows
             .map((row, index) => {
                 const guess = row.map((cell) => cell.character).join("");
                 const grid = row
@@ -262,38 +300,81 @@ export class StatsTracker {
             });
     }
 
+    async manageDailyResult(message: Message): Promise<void> {
+        const match = /^!(removegame|restoregame)\s+(?:<@!?(\d{17,20})>|(\d{17,20}))(?:\s+(\d{4}-\d{2}-\d{2}))?$/i
+            .exec(message.content.trim());
+        if (!match) {
+            await message.channel.send("使い方：`!removegame @ユーザー [YYYY-MM-DD]` ／ `!restoregame @ユーザー [YYYY-MM-DD]`（日本時間）");
+            return;
+        }
+        const player = match[2] ?? match[3];
+        const restore = match[1].toLowerCase() === "restoregame";
+        const games = this.playerHistory.dailyCandidates(player, match[4] ?? null, restore);
+        if (!games.length) {
+            await message.channel.send("対象の記録がありません。");
+            return;
+        }
+        const action = restore ? "成績に戻す" : "成績から除外";
+        const preview = [
+            `<@${player}> · ${action}する記録を選んでください（日本時間・60秒以内）`,
+            ...games.map((g, i) => `${i + 1}. ${g.jst} · ${g.end_reason} · ${g.guesses}回`),
+        ].join("\n");
+        const row = new MessageActionRow().addComponents(
+            games.map((_, i) => new MessageButton()
+                .setCustomId(`stats-${i}`)
+                .setLabel(`${i + 1} · ${action}`)
+                .setStyle(restore ? "SUCCESS" : "DANGER")),
+        );
+        const allowedMentions = { parse: [] };
+        const prompt = await message.channel.send({ content: preview, components: [row], allowedMentions });
+        const click = await prompt.awaitMessageComponent({
+            componentType: "BUTTON",
+            time: 60_000,
+            filter: (button) => button.user.id === message.author.id &&
+                button.memberPermissions?.has("ADMINISTRATOR") === true &&
+                row.components.some((component) => component.customId === button.customId),
+        }).catch(() => null);
+        if (!click) {
+            await prompt.edit({ content: "時間切れです。成績は変更されていません。", components: [] });
+            return;
+        }
+        await click.deferUpdate();
+        const game = games[Number(click.customId.slice(6))];
+        const changed = this.playerHistory.setDailyExcluded(player, game.game_id, !restore);
+        this.logger.info("Daily stats adjustment", message.author.id, player, game.game_id, action, changed);
+        await prompt.edit({
+            content: changed
+                ? `<@${player}> · ${game.jst} JST · ${game.end_reason} · ${game.guesses}回 · ${restore ? "復元しました" : "成績から除外しました"}`
+                : "対象の記録はすでに変更されています。",
+            components: [], allowedMentions,
+        });
+    }
+
     async sendPlayerSummary(
         channel: TextBasedChannel,
         playerId: Snowflake,
     ): Promise<boolean> {
         try {
-            const records = this.playerHistory.getPlayerRecords(playerId);
+            const records = this.playerHistory
+                .getPlayerRecords(playerId)
+                .filter((record) => record.game_type === "daily");
             if (records.length === 0) {
-                await channel.send("まだ記録がありません。ゲームをプレイすると、ここに成績が表示されます。");
+                await channel.send("今日の問題の記録はまだありません。練習は成績に含まれません。");
                 return true;
             }
 
-            // The headline score reflects the daily puzzle only. Practice stays
-            // visible in its own mode breakdown and recent-game history.
-            const scoredRecords = records.filter(
-                (record) => record.game_type === "daily",
-            );
-            const wins = scoredRecords.filter((record) => record.outcome === "win");
-            const sharedSolves = scoredRecords.filter(
+            const wins = records.filter((record) => record.outcome === "win");
+            const sharedSolves = records.filter(
                 (record) => record.outcome === "shared_solve",
             ).length;
-            const daily = records.filter((record) => record.game_type === "daily");
-            const practice = records.filter((record) => record.game_type === "practice");
-            const winPercent = scoredRecords.length
-                ? Math.round((wins.length / scoredRecords.length) * 100)
-                : 0;
+            const winPercent = Math.round((wins.length / records.length) * 100);
             const averageGuesses = wins.length
                 ? (
                       wins.reduce((sum, record) => sum + record.guesses, 0) /
                       wins.length
                   ).toFixed(1)
                 : "—";
-            const streaks = this.calculateWinStreaks(scoredRecords);
+            const streaks = this.calculateWinStreaks(records);
             const ranges = [
                 { name: "1〜3回", start: 1, end: 3 },
                 { name: "4〜6回", start: 4, end: 6 },
@@ -323,7 +404,7 @@ export class StatsTracker {
                             : record.outcome === "shared_solve"
                               ? `チーム正解に参加（${record.guesses}回）`
                               : `未正解（${record.guesses}回）`;
-                    return `${date} · ${record.game_type === "daily" ? "今日の問題" : "練習"} · ${status}`;
+                    return `${date} · ${status}`;
                 })
                 .join("\n");
             const guild = (channel as TextBasedChannel & {
@@ -336,17 +417,13 @@ export class StatsTracker {
             const displayName = member?.displayName ?? user?.username ?? "プレイヤー";
             const embed = new MessageEmbed()
                 .setColor(embedColorForChannel(channel.id))
-                .setTitle(`${displayName} さんの成績`)
-                .addField("プレイ数", `${scoredRecords.length}回`, true)
+                .setTitle(`${displayName} さんの成績（今日の問題）`)
+                .addField("プレイ数", `${records.length}回`, true)
                 .addField("正解数", `${wins.length}回`, true)
                 .addField("正解率", `${winPercent}%`, true)
                 .addField("現在 / 最高連勝", `${streaks.current} / ${streaks.best}回`, true)
                 .addField("正解時の平均推測回数", `${averageGuesses}回`, true)
                 .addField("チーム正解への参加", `${sharedSolves}回`, true)
-                .addField(
-                    "モード別",
-                    `今日の問題: ${daily.length}回（正解 ${daily.filter((r) => r.outcome === "win").length}回）\n練習: ${practice.length}回（正解 ${practice.filter((r) => r.outcome === "win").length}回）`,
-                )
                 .addField("正解した推測回数", guessDistribution)
                 .addField("最近の5ゲーム", recent || "記録なし")
                 .setThumbnail("attachment://logo.jpg");

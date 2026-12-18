@@ -2,6 +2,7 @@ import { ColorResolvable } from "discord.js";
 
 export const DAILY_PUZZLE_CHANNEL_ID = "1578771778715648160";
 export const GAME_RESULTS_CHANNEL_ID = "1578769534096244940";
+export const DAILY_GRID_CHANNEL_ID = "1336760265013723146";
 export const PRACTICE_CHANNEL_ID = "1578773030585507941";
 export const DAILY_COMPLETED_ROLE_ID = "1578719955044532294";
 export const DAILY_PUZZLE_BUTTON_ID = "jp-wordle:daily-start";

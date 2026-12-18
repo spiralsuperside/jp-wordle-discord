@@ -44,7 +44,34 @@ export class Options {
     reportStats = true;
 }
 
+export interface SavedGame {
+    lastMessageId?: Snowflake;
+    channelId: Snowflake;
+    dailyDate?: string;
+    word: WordWithDetails;
+    owner: Snowflake;
+    originalOwner: boolean;
+    players: Snowflake[];
+    playerIndex: number;
+    mode: Mode;
+    participants: Snowflake[];
+    counts: [Snowflake, number][];
+    rows: CharResult[][];
+    attempts: number;
+    idleUntil: number;
+    turnUntil?: number;
+}
+
 export class Game {
+    private lastMessageId?: Snowflake;
+
+    acceptMessage(id: Snowflake): boolean {
+        if (this.lastMessageId && BigInt(id) <= BigInt(this.lastMessageId)) return false;
+        this.lastMessageId = id;
+        return true;
+    }
+    private idleUntil = 0;
+    private turnUntil?: number;
     private readonly settingsDb: SettingsDb;
     private readonly listManager: ListManager;
     private readonly commandParser: CommandParser;
@@ -84,6 +111,7 @@ export class Game {
         players: Snowflake[] = [player],
         dailyPuzzleDate?: string,
         quickStart = false,
+        saved?: SavedGame,
     ) {
         this.logger = logger;
         this.state = State.Setup;
@@ -122,13 +150,45 @@ export class Game {
 
         this.setupListeners(commandParser);
 
+        if (saved) {
+            this.lastMessageId = saved.lastMessageId;
+            this.word = saved.word;
+            this.originalOwner = saved.originalOwner;
+            this.playerIndex = saved.playerIndex;
+            this.guessCount = saved.attempts;
+            this.guessRows.push(...saved.rows);
+            saved.participants.forEach(id => this.roundParticipants.add(id));
+            for (const [id, count] of saved.counts) {
+                this.contributors.add(id);
+                this.playerGuessCounts.set(id, count);
+            }
+            this.state = State.Running;
+            this.resetInactivityTimer(saved.idleUntil);
+            if (saved.mode === Mode.Turns) this.restartRoundTimer(saved.turnUntil);
+            return;
+        }
+
         if (quickStart && channel.id === PRACTICE_CHANNEL_ID) {
             this.start();
+            return;
         } else if (undefined === this.dailyPuzzleDate) {
             this.messages.lobbyText(this.owner, this.options);
         }
 
         this.resetInactivityTimer();
+    }
+
+    private saveProgress(): void {
+        if (this.state !== State.Running || !this.word) return;
+        this.tracker.playerHistory.saveActive({
+            lastMessageId: this.lastMessageId,
+            channelId: this.channel.id, dailyDate: this.dailyPuzzleDate,
+            word: this.word, owner: this.owner, originalOwner: this.originalOwner,
+            players: this.players, playerIndex: this.playerIndex, mode: this.options.mode,
+            participants: [...this.roundParticipants], counts: [...this.playerGuessCounts],
+            rows: this.guessRows, attempts: this.guessCount,
+            idleUntil: this.idleUntil, turnUntil: this.turnUntil,
+        });
     }
 
     private ifAllowed(
@@ -145,6 +205,7 @@ export class Game {
             // as then() might actually cause the session to end..
             this.resetInactivityTimer();
             then();
+            this.saveProgress();
             return true;
         }
         return false;
@@ -420,6 +481,7 @@ export class Game {
         this.word = word;
         this.roundParticipants.add(this.owner);
         this.state = State.Running;
+        this.saveProgress();
         this.messages.gameStarted(word.word.length, {
             guessCount: 0,
             maxGuessCount: 12,
@@ -531,6 +593,7 @@ export class Game {
                         maxGuessCount: this.options.maxAttempts,
                     });
                 }
+                this.saveProgress();
             } else {
                 this.logger.error(
                     "Could not get word with length",
@@ -613,12 +676,13 @@ export class Game {
                             });
                         }
                     } else {
+                        this.recordGameEnded("guessesExhausted");
                         this.messages
                             .feedback(player, result, {
                                 guessCount: this.guessCount,
                                 maxGuessCount: this.options.maxAttempts,
                             })
-                            .then(() => this.outOfGuesses());
+                            .then(() => this.revealAfterLastGuess());
                     }
                 }
             }
@@ -627,6 +691,10 @@ export class Game {
 
     private outOfGuesses(): void {
         this.recordGameEnded("guessesExhausted");
+        this.revealAfterLastGuess();
+    }
+
+    private revealAfterLastGuess(): void {
         if (undefined !== this.word) {
             this.messages
                 .reveal(this.word, RevealReason.GuessesExhausted)
@@ -673,17 +741,17 @@ export class Game {
         this.playerIndex = (this.playerIndex + 1) % this.players.length;
     }
 
-    private resetInactivityTimer() {
+    private resetInactivityTimer(savedDeadline?: number) {
         clearTimeout(this.inactiveTimeout);
 
         const activePractice =
             this.channel.id === PRACTICE_CHANNEL_ID && this.state === State.Running;
         const idleLimit = activePractice ? PRACTICE_IDLE_MINUTES * 60_000 : MAX_INACTIVE_TIME;
+        this.idleUntil = this.dailyPuzzleDate
+            ? Date.now() + millisecondsUntilJapanMidnight()
+            : savedDeadline ?? Date.now() + idleLimit;
         this.inactiveTimeout = setTimeout(
-            () => this.cancelDueToInactivity(),
-            undefined === this.dailyPuzzleDate
-                ? idleLimit
-                : millisecondsUntilJapanMidnight(),
+            () => this.cancelDueToInactivity(), Math.max(1, this.idleUntil - Date.now()),
         );
     }
 
@@ -703,6 +771,9 @@ export class Game {
     }
 
     private recordGameEnded(result: GameResult, winner?: Snowflake): void {
+        clearTimeout(this.inactiveTimeout);
+        if (this.turnTimeout) clearTimeout(this.turnTimeout);
+        this.turnUntil = undefined;
         this.state = State.Ended;
         this.tracker.gameEnded(
             result,
@@ -714,19 +785,23 @@ export class Game {
             Array.from(new Set([...this.roundParticipants, ...this.contributors])),
             this.playerGuessCounts,
             this.guessCount,
+            this.channel.id,
         );
     }
 
-    private restartRoundTimer() {
+    private restartRoundTimer(savedDeadline?: number) {
         if (this.turnTimeout !== undefined) {
             clearTimeout(this.turnTimeout);
         }
 
         const practice = this.channel.id === PRACTICE_CHANNEL_ID;
+        this.turnUntil = undefined;
         if (practice && this.players.length < 2) return;
+        this.turnUntil = savedDeadline ?? Date.now() +
+            (practice ? PRACTICE_TURN_MINUTES * 60_000 : this.options.turnTimeout);
         this.turnTimeout = setTimeout(
             () => this.playerTimedOut(),
-            practice ? PRACTICE_TURN_MINUTES * 60_000 : this.options.turnTimeout,
+            Math.max(1, this.turnUntil - Date.now()),
         );
     }
 
@@ -770,6 +845,7 @@ export class Game {
                     });
                 }
                 this.restartRoundTimer();
+                this.saveProgress();
             } else {
                 this.outOfGuesses();
             }

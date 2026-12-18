@@ -59,7 +59,7 @@ const resultEmoji = new Map<Result, string>([
 export class StatsTracker {
     private channel?: TextBasedChannel;
     private readonly logger: Logger;
-    private readonly playerHistory: PlayerHistory;
+    readonly playerHistory: PlayerHistory;
     private readonly logo: MessageAttachment;
     private readonly dailyStatsPath: string;
     private readonly pendingRoleRevokePath: string;
@@ -120,6 +120,11 @@ export class StatsTracker {
         this.playerHistory.close();
     }
 
+    unfinishedDailyPlayers(date: string): Set<Snowflake> {
+        const day = this.getDailyDistribution(date);
+        return new Set(day.startedUserIds.filter(id => !day.completedUserIds.includes(id)));
+    }
+
     registerDailyStart(date: string, user: Snowflake): boolean {
         const day = this.getDailyDistribution(date);
         if (day.startedUserIds.includes(user)) return false;
@@ -145,6 +150,7 @@ export class StatsTracker {
         participantIds: Snowflake[] = [],
         playerGuessCounts: Map<Snowflake, number> = new Map(),
         totalGuesses = 0,
+        channelId?: Snowflake,
     ): void {
         if (answer) {
             try {
@@ -162,6 +168,7 @@ export class StatsTracker {
                           }[result],
                     playerGuessCounts,
                     totalGuesses,
+                    channelId,
                 );
             } catch (error) {
                 this.logger.warn("Could not save player game history", error);

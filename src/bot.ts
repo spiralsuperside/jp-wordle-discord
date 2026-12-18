@@ -16,7 +16,8 @@ import { Logger } from "tslog";
 
 import { CommandParser } from "./commands";
 import { configuration } from "./configuration";
-import { Game, Options } from "./game";
+import { Game, Options, SavedGame } from "./game";
+import { dailyMessages, reconstructDaily } from "./recovery";
 import { State } from "./interfaces";
 import { LengthRange, ListIdentifier, ListManager } from "./list_manager";
 import {
@@ -41,6 +42,7 @@ class Bot {
     );
 
     private readonly activeGames = new Map<Snowflake, Game>();
+    private recovery: Promise<void> = Promise.resolve();
     private readonly listManager: ListManager = new ListManager(
         this.logger.getChildLogger(),
     );
@@ -102,9 +104,11 @@ class Bot {
                     : false,
         );
 
-        client.once("ready", () => this.ready());
+        client.once("ready", () => {
+            this.recovery = this.ready();
+        });
         client.on("messageCreate", (message: Message) =>
-            this.messageCreate(message),
+            this.recovery.then(() => this.messageCreate(message)),
         );
         client.on("interactionCreate", (interaction: Interaction) =>
             this.interactionCreate(interaction),
@@ -226,9 +230,76 @@ class Bot {
         } else {
             this.logger.error("Error logging in..");
         }
+        await this.restoreGames().catch(error => this.logger.error("Recovery failed", error));
         await this.ensureDailyPuzzleMessage();
         await this.ensureDailyPracticeLobby();
         this.scheduleDailyPracticeLobby();
+    }
+
+    private async restoreGames(): Promise<void> {
+        const bot = this.client.user!.id;
+        const date = japanDateKey();
+        const pending = this.statsTracker.unfinishedDailyPlayers(date);
+        const history = this.statsTracker.playerHistory;
+        const snapshots = new Map(history.activeGames().map(s => [s.channelId, s]));
+        const restore = (channel: TextBasedChannel, saved: SavedGame) => {
+            const options = new Options();
+            options.mode = saved.mode;
+            this.createGame(channel, saved.owner, options, saved.dailyDate, false, saved);
+            this.logger.info("Restored game", channel.id, saved.attempts);
+        };
+        for (const saved of snapshots.values()) {
+            if (saved.dailyDate && saved.dailyDate !== date ||
+                !saved.dailyDate && saved.idleUntil <= Date.now()) {
+                const counts = new Map(saved.counts);
+                this.statsTracker.gameEnded("timeout", [...counts.keys()], undefined,
+                    saved.dailyDate, saved.rows, saved.word,
+                    [...new Set([...saved.participants, ...counts.keys()])],
+                    counts, saved.attempts, saved.channelId);
+                snapshots.delete(saved.channelId);
+            }
+        }
+        const practice = snapshots.get(PRACTICE_CHANNEL_ID);
+        if (practice) {
+            const channel = await this.client.channels.fetch(PRACTICE_CHANNEL_ID).catch(() => null);
+            if (channel?.isText()) restore(channel, practice);
+        }
+        if (!pending.size) return;
+        const parent = await this.client.channels.fetch(DAILY_PUZZLE_CHANNEL_ID);
+        if (parent?.type !== "GUILD_TEXT") return;
+        const threads = (await parent.threads.fetchActive()).threads;
+        if (pending.size > threads.filter(t => t.type === "GUILD_PRIVATE_THREAD").size ||
+            [...snapshots.values()].some(s => s.dailyDate && !threads.has(s.channelId))) {
+            const archived = await parent.threads.fetchArchived({ type: "private", fetchAll: true });
+            for (const [id, t] of archived.threads) threads.set(id, t);
+        }
+        for (const thread of threads.values()) {
+            if (!pending.size || japanDateKey() !== date) break;
+            if (thread.parentId !== parent.id || thread.type !== "GUILD_PRIVATE_THREAD" ||
+                thread.ownerId !== bot) continue;
+            try {
+                const saved = snapshots.get(thread.id);
+                const messages = await dailyMessages(thread, date, bot);
+                if (!messages.length && !saved) continue;
+                const members = await thread.members.fetch(false);
+                const owners = [...pending].filter(id => members.has(id));
+                if (owners.length !== 1) continue;
+                const owner = owners[0];
+                const state = saved ?? reconstructDaily(messages, date, bot, owner, this.listManager);
+                if (!state || state.owner !== owner || japanDateKey() !== date) continue;
+                if (thread.archived) await thread.setArchived(false);
+                history.saveActive(state);
+                restore(thread, state);
+                pending.delete(owner);
+                for (const message of messages) {
+                    if (this.activeGames.get(thread.id)?.getState() !== State.Running) break;
+                    if (message.author.id === owner) this.messageCreate(message);
+                }
+            } catch (error) {
+                this.logger.error("Failed to restore thread", thread.id, error);
+            }
+        }
+        if (pending.size) this.logger.warn("Unresolved daily games", pending.size);
     }
 
     private async ensureDailyPracticeLobby(): Promise<void> {
@@ -353,6 +424,7 @@ class Bot {
         }
 
         await interaction.deferReply({ ephemeral: true });
+        await this.recovery;
         const player = interaction.user.id;
         const date = japanDateKey();
         const channel = interaction.channel;
@@ -471,6 +543,9 @@ class Bot {
     }
 
     private messageCreate(message: Message) {
+        if (message.author.bot) return;
+        const game = this.activeGames.get(message.channelId);
+        if (game && !game.acceptMessage(message.id)) return;
         if (/^!(removegame|restoregame)\b/i.test(message.content)) {
             if (message.channelId === GAME_RESULTS_CHANNEL_ID &&
                 !message.author.bot && message.member?.permissions.has("ADMINISTRATOR")) {
@@ -489,6 +564,7 @@ class Bot {
         options: Options,
         dailyPuzzleDate?: string,
         quickStart = false,
+        saved?: SavedGame,
     ): boolean {
         const game = this.activeGames.get(channel.id);
         if (undefined === game || State.Ended === game.getState()) {
@@ -504,9 +580,10 @@ class Bot {
                     this.globalSettingsDb,
                     options,
                     this.statsTracker,
-                    [player],
+                    saved?.players ?? [player],
                     dailyPuzzleDate,
                     quickStart,
+                    saved,
                 ),
             );
 

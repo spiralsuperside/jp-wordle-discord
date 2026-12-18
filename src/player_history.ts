@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { Logger } from "tslog";
+import type { SavedGame } from "./game";
 
 import { configuration } from "./configuration";
 
@@ -46,6 +47,10 @@ export class PlayerHistory {
         this.database = new DatabaseSync(path.join(folder, "player-history.sqlite"));
         this.database.exec(`
             PRAGMA journal_mode = WAL;
+            CREATE TABLE IF NOT EXISTS active_games (
+                channel_id TEXT PRIMARY KEY,
+                snapshot TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS player_game_results (
                 game_id TEXT NOT NULL,
                 player_id TEXT NOT NULL,
@@ -81,6 +86,21 @@ export class PlayerHistory {
         logger.info("Player history database ready");
     }
 
+    saveActive(game: SavedGame): void {
+        this.database.prepare(
+            "INSERT OR REPLACE INTO active_games (channel_id, snapshot) VALUES (?, ?)",
+        ).run(game.channelId, JSON.stringify(game));
+    }
+
+    activeGames(): SavedGame[] {
+        return this.database.prepare("SELECT snapshot FROM active_games").all()
+            .map(row => JSON.parse(String(row.snapshot)) as SavedGame);
+    }
+
+    removeActive(channel: string): void {
+        this.database.prepare("DELETE FROM active_games WHERE channel_id = ?").run(channel);
+    }
+
     recordGame(
         playerIds: string[],
         winnerId: string | undefined,
@@ -88,6 +108,7 @@ export class PlayerHistory {
         endReason: string,
         guessCounts: Map<string, number>,
         totalGuesses: number,
+        channelId?: string,
     ): void {
         const gameId = randomUUID();
         const playedAt = new Date().toISOString();
@@ -111,6 +132,8 @@ export class PlayerHistory {
                     totalGuesses,
                 );
             }
+            // A completed game must never be restored after a restart.
+            if (channelId) this.removeActive(channelId);
             this.database.exec("COMMIT");
         } catch (error) {
             this.database.exec("ROLLBACK");

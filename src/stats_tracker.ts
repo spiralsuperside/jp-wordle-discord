@@ -316,7 +316,7 @@ export class StatsTracker {
         }
         const action = restore ? "成績に戻す" : "成績から除外";
         const preview = [
-            `<@${player}> · ${action}する記録を選んでください（日本時間・60秒以内）`,
+            `<@${player}> · ${restore ? "成績に戻す" : "成績から除外する"}記録を選んでください（日本時間・60秒以内）`,
             ...games.map((g, i) => `${i + 1}. ${g.jst} · ${g.end_reason} · ${g.guesses}回`),
         ].join("\n");
         const row = new MessageActionRow().addComponents(

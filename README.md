@@ -115,3 +115,13 @@ The default solution list contains 8,273 four-kana entries; the accepted-guess l
 - The adapted Japanese scoring rules and word lists originated in Kotobade Asobou by taximanli, under GPL-3.0-or-later. See `LICENSE` and `THIRD_PARTY_NOTICES.md`.
 
 This combined project is marked GPL-3.0-or-later. Review the license terms before sharing or distributing it.
+
+### Adjust daily statistics
+
+In the results channel (1578769534096244940), Discord administrators can use
+`!removegame USER_ID [YYYY-MM-DD]` or `!restoregame USER_ID [YYYY-MM-DD]`.
+A mention also works. The optional date is the finish date in Japan.
+The bot shows up to five matching records. Only the requesting administrator
+can apply a change by clicking the matching button within 60 seconds.
+This affects personal statistics only. Original records, Discord posts,
+daily distributions, and replay eligibility stay unchanged.

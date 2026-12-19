@@ -280,6 +280,23 @@ export class PlayerHistory {
         return streak;
     }
 
+    dailyRunnersUp(day: string) {
+        return this.database.prepare(`
+            WITH best AS (
+                SELECT player_id AS player, MIN(total_guesses) AS score
+                FROM player_game_results r
+                WHERE game_type = 'daily' AND outcome = 'win' AND total_guesses BETWEEN 1 AND 12
+                  AND date(played_at, '+9 hours') = ?
+                  AND NOT EXISTS (SELECT 1 FROM excluded_daily_results e
+                      WHERE e.player_id = r.player_id AND e.game_id = r.game_id)
+                GROUP BY player_id
+            ), ranked AS (
+                SELECT *, DENSE_RANK() OVER (ORDER BY score) AS place FROM best
+            )
+            SELECT * FROM ranked WHERE place IN (2, 3) ORDER BY place, player
+        `).all(day) as { player: string; score: number; place: number }[];
+    }
+
     kingStreaks(day: string): { player: string; streak: number; winner: number; prior: number }[] {
         // Start at each winner's latest title on this day or the previous JST day.
         return this.database.prepare(`

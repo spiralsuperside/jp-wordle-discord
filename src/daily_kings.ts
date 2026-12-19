@@ -23,17 +23,7 @@ function announcements(history: PlayerHistory, { day, score }: DailyKing) {
     const [year, month, date] = day.split("-").map(Number);
     const title = `${year}年${month}月${date}日の「ことばの王様」`;
     const posts: { content: string; users: string[] }[] = [];
-    for (const row of history.kingStreaks(day)) {
-        const mention = `<@${row.player}>さん`;
-        const titleStatus = row.streak > 1
-            ? `🔥 王様${row.streak}日連続`
-            : row.prior ? "王座奪還！" : "✨ 初戴冠！";
-        const played = row.winner ? history.dailyPlayStreak(row.player, day) : 0;
-        const participation = played >= 7 ? ` 📅 ${played}日連続挑戦` : "";
-        const former = row.streak === 1 ? "昨日の王様" : `昨日まで${row.streak}日間、王座を守った`;
-        const line = row.winner
-            ? `👑 ${mention}（${titleStatus}${participation}）`
-            : `👏 ${former}${mention}に拍手！`;
+    const addLine = (player: string, line: string) => {
         let post = posts[posts.length - 1];
         if (!post || post.content.length + line.length + 1 > 2000 || post.users.length >= 100) {
             post = {
@@ -43,7 +33,34 @@ function announcements(history: PlayerHistory, { day, score }: DailyKing) {
             posts.push(post);
         }
         post.content += "\n" + line;
-        post.users.push(row.player);
+        post.users.push(player);
+    };
+    const former = new Map<string, string>();
+    const winners = new Set<string>();
+    for (const row of history.kingStreaks(day)) {
+        if (!row.winner) {
+            former.set(row.player, row.streak === 1 ? "昨日の王様" : `昨日まで${row.streak}日間、王座を守った`);
+            continue;
+        }
+        winners.add(row.player);
+        const mention = `<@${row.player}>さん`;
+        const titleStatus = row.streak > 1
+            ? `🔥 王様${row.streak}日連続`
+            : row.prior ? "王座奪還！" : "✨ 初戴冠！";
+        const played = history.dailyPlayStreak(row.player, day);
+        const participation = played >= 7 ? ` 📅 ${played}日連続挑戦` : "";
+        addLine(row.player, `👑 ${mention}（${titleStatus}${participation}）`);
+    }
+    for (const { player, score, place } of history.dailyRunnersUp(day)) {
+        if (winners.has(player)) continue;
+        const previous = former.get(player);
+        const mention = `<@${player}>さん`;
+        const name = previous ? `${previous}${mention}に拍手！👏` : mention;
+        addLine(player, `🥈 ${place}位（${score}/12） ${name}`);
+        former.delete(player);
+    }
+    for (const [player, previous] of former) {
+        addLine(player, `👏 ${previous}<@${player}>さんに拍手！`);
     }
     return posts;
 }

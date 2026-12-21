@@ -61,6 +61,7 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
     result("practice", "2", "2026-12-13T00:00:00Z", 4, "practice");
     const names = {1: "花 📸 7 ★", 2: "松 🈂️9★"};
     const posts = [];
+    const holders = new Set();
     const channel = {
         type: "GUILD_TEXT", client: { user: { id: "bot" } },
         messages: { fetch: async () => posts },
@@ -69,6 +70,11 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
             if (posts.length === 1) throw Error("response lost after send");
         },
         guild: { members: { fetch: async ({user}) => ({
+            roles: {
+                cache: { has: id => id === "1583862545230467232" && holders.has(user) },
+                add: async id => { assert.equal(id, "1583862545230467232"); holders.add(user); },
+                remove: async id => { assert.equal(id, "1583862545230467232"); holders.delete(user); },
+            },
             displayName: names[user],
             setNickname: async name => {
                 names[user] = name;
@@ -80,15 +86,17 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
         assert.equal(id, "1336760265013723146");
         return channel;
     }}}};
-    let kings = new DailyKings(history, log);
+    let kings = new DailyKings(history, log, day => day === "2026-12-19" ? "あさがお" : "あいうえ");
     await kings.publish(source, "2026-12-19");
     assert.equal(posts.length, 0);
     await Promise.all([kings.publish(source,"2026-12-20"), kings.publish(source,"2026-12-20")]);
     assert.equal(posts.length, 1);
+    assert.match(posts[0].content, /答えは .*あさがお/);
+    assert.deepEqual([...holders], ["1","2"]);
     assert.deepEqual(posts[0].allowedMentions.users, ["1","2","3","7","8"]);
     assert.match(posts[0].content, /🥈 2位（4\/12） <@3>さん/);
     assert.match(posts[0].content, /🥈 2位（4\/12） <@7>さん/);
-    assert.match(posts[0].content, /🥈 3位（5\/12） <@8>さん/);
+    assert.match(posts[0].content, /🥉 3位（5\/12） <@8>さん/);
     assert.doesNotMatch(posts[0].content, /<@9>/);
     assert.match(posts[0].content, /12月19日の「ことばの王様」.*3\/12/s);
     assert.match(posts[0].content, /<@1>さん（✨ 初戴冠！ 📅 7日連続挑戦）.*<@2>さん（✨ 初戴冠！）/s);
@@ -97,13 +105,14 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
     assert.equal(errors.length, 2);
     history.close();
     history = new PlayerHistory(log);
-    kings = new DailyKings(history, log);
+    kings = new DailyKings(history, log, day => day === "2026-12-19" ? "あさがお" : "あいうえ");
     await kings.publish(source, "2026-12-20");
     assert.equal(posts.length, 1);
     assert.equal(names[1], "花 🈂️1★ 📸7★");
     assert.deepEqual(history.pendingKings(), []);
     await kings.publish(source, "2026-12-21");
     assert.equal(posts.length, 2);
+    assert.deepEqual([...holders], ["1"]);
     assert.equal(names[1], "花 🈂️2★ 📸7★");
     assert.equal(errors.length, 2);
     assert.match(posts[1].content, /<@1>さん（🔥 王様2日連続 📅 8日連続挑戦）/);
@@ -115,6 +124,7 @@ test("JST cutoff, ties, exclusions, retries and consecutive wins", async t => {
     await kings.publish(source, "2026-12-22");
     assert.match(posts[2].content, /<@2>さん（王座奪還！ 📅 8日連続挑戦）/);
     assert.match(posts[2].content, /昨日まで2日間、王座を守った<@1>/);
+    assert.deepEqual([...holders], ["2"]);
     assert.deepEqual(posts[2].allowedMentions.users, ["2","1"]);
     await kings.publish(source, "2026-12-23");
     assert.equal(posts.length, 3);

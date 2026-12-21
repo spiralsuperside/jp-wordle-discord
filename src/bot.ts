@@ -27,6 +27,7 @@ import {
     PRACTICE_CHANNEL_ID,
 } from "./channels";
 import { japanDateKey } from "./daily_clock";
+import { DailyThreads, dailyCandidates, reminderId } from "./daily_threads";
 import { Messages } from "./messages";
 import { Basic as Renderer } from "./renderer";
 import { SettingsDb } from "./settings_db";
@@ -50,6 +51,7 @@ class Bot {
     private readonly renderer: Renderer;
 
     private statusUpdateTimer?: ReturnType<typeof setTimeout> = undefined;
+    private readonly dailyThreads: DailyThreads;
     private readonly statsTracker: StatsTracker;
 
     constructor(client: Client) {
@@ -68,7 +70,10 @@ class Bot {
         this.statsTracker = new StatsTracker(
             this.logger.getChildLogger(),
             this.renderer,
+            undefined,
+            date => this.listManager.wordForSeed(new ListIdentifier("jp", "NLT"), 4, date)?.word,
         );
+        this.dailyThreads = new DailyThreads(client, this.statsTracker, this.logger);
     }
 
     start(token: string) {
@@ -113,6 +118,7 @@ class Bot {
 
     shutdown() {
         this.logger.info("Shutting down..");
+        this.dailyThreads.stop();
         this.client.destroy();
         this.statsTracker.close();
         if (undefined !== this.statusUpdateTimer) {
@@ -173,6 +179,7 @@ class Bot {
         }
         await this.restoreGames().catch(error => this.logger.error("Recovery failed", error));
         await this.ensureDailyPuzzleMessage();
+        this.dailyThreads.start();
     }
 
     private async restoreGames(): Promise<void> {
@@ -303,19 +310,23 @@ class Bot {
     }
 
     private async interactionCreate(interaction: Interaction): Promise<void> {
-        if (
-            !interaction.isButton() ||
-            interaction.customId !== DAILY_PUZZLE_BUTTON_ID ||
-            interaction.channelId !== DAILY_PUZZLE_CHANNEL_ID
-        ) {
-            return;
-        }
+        if (!interaction.isButton()) return;
+        const reminder = interaction.customId.startsWith("daily-reminder:");
+        if (!reminder && (interaction.customId !== DAILY_PUZZLE_BUTTON_ID ||
+            interaction.channelId !== DAILY_PUZZLE_CHANNEL_ID)) return;
 
         await interaction.deferReply({ ephemeral: true });
         await this.recovery;
         const player = interaction.user.id;
         const date = japanDateKey();
-        const channel = interaction.channel;
+        if (reminder && (interaction.customId !== reminderId(date, player) ||
+            this.statsTracker.playerHistory.threadFor(player) !== interaction.channelId ||
+            interaction.channel?.type !== "GUILD_PRIVATE_THREAD" ||
+            interaction.channel.parentId !== DAILY_PUZZLE_CHANNEL_ID)) {
+            await interaction.editReply("このボタンは本日のご本人専用です。");
+            return;
+        }
+        const channel = reminder ? interaction.channel?.isThread() && interaction.channel.parent : interaction.channel;
         if (!channel || channel.type !== "GUILD_TEXT") {
             await interaction.editReply("このチャンネルでは開始できません。");
             return;
@@ -333,28 +344,19 @@ class Bot {
             const dateLabel = date.slice(5).replace("-", "/");
             const threadName = `${dateLabel} | ${displayName}`;
             const threadManager = (channel as TextChannel).threads;
-            const activeThreads = await threadManager.fetchActive();
-            const archivedThreads = await threadManager.fetchArchived({
-                type: "private",
-                fetchAll: true,
-            });
-            const candidateThreads = [
-                ...activeThreads.threads.values(),
-                ...archivedThreads.threads.values(),
-            ]
-                .filter((thread) =>
-                    thread.name.startsWith("ことば履歴 | ") ||
-                    /^\d{2}\/\d{2} \| /.test(thread.name) ||
-                    /^daily-\d{4}-\d{2}-\d{2}-/.test(thread.name),
-                )
-                .sort((left, right) => right.createdTimestamp - left.createdTimestamp);
-            let existing: import("discord.js").ThreadChannel | undefined;
-            for (const thread of candidateThreads) {
-                const members = await thread.members.fetch(false);
-                if (members.has(player)) {
-                    existing = thread;
-                    break;
+            let existing = reminder && interaction.channel?.isThread() ? interaction.channel : undefined;
+            if (!existing) {
+                for (const thread of await dailyCandidates(channel as TextChannel)) {
+                    const members = await thread.members.fetch(false);
+                    if (members.has(player)) {
+                        existing = thread;
+                        break;
+                    }
                 }
+            }
+            if (date !== japanDateKey()) {
+                await interaction.editReply("日付が変わりました。もう一度開始してください。");
+                return;
             }
             const registered = this.statsTracker.registerDailyStart(date, player);
             if (!registered && existing) {
@@ -365,7 +367,7 @@ class Bot {
             }
             if (!registered) {
                 await interaction.editReply(
-                    "今日はすでにパズルを開始しています。結果チャンネルで結果をご確認ください。",
+                    "今日はすでにパズルを開始しています。",
                 );
                 return;
             }
@@ -386,7 +388,7 @@ class Bot {
                 await dailyThread.members.add(player);
                 await dailyThread.send(`──────── ${date} 今日の問題 ────────`);
             }
-
+            void this.dailyThreads.register(player, dailyThread);
             const word = this.listManager.wordForSeed(
                 new ListIdentifier("jp", "NLT"),
                 4,
@@ -432,6 +434,11 @@ class Bot {
 
     private messageCreate(message: Message) {
         if (message.author.bot) return;
+        if (/^!reminder(on|off)\b/i.test(message.content)) {
+            void this.dailyThreads.manageReminders(message).catch(error =>
+                this.logger.error("Could not manage daily reminders", error));
+            return;
+        }
         const game = this.activeGames.get(gameKey(message.channelId, message.author.id));
         if (game && !game.acceptMessage(message.id)) return;
         if (/^!(removegame|restoregame)\b/i.test(message.content)) {

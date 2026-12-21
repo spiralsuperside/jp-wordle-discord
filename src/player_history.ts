@@ -81,6 +81,10 @@ export class PlayerHistory {
                 player_id TEXT NOT NULL,
                 PRIMARY KEY (game_id, player_id)
             );
+            CREATE TABLE IF NOT EXISTS disabled_reminders (player TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS daily_threads (
+                player TEXT PRIMARY KEY, thread TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS daily_kings (
                 day TEXT NOT NULL,
                 player TEXT NOT NULL,
@@ -126,7 +130,6 @@ export class PlayerHistory {
         const db = this.database;
         const day = "2026-12-19";
         const stats = path.join(folder, "daily-distribution.json");
-        const roles = path.join(folder, "daily-role-revoke.json");
         function write(file: string, value: unknown) {
             fs.writeFileSync(file + ".tmp", JSON.stringify(value, null, 2));
             fs.renameSync(file + ".tmp", file);
@@ -162,12 +165,6 @@ export class PlayerHistory {
                 DELETE FROM daily_kings WHERE day = '2026-12-19';
                 INSERT INTO migrations VALUES ('sansuru-20261219');
             `);
-            // Queue role cleanup before forgetting the IDs. If interrupted,
-            // both file edits are safe to retry before accepting new games.
-            if (completed.length) {
-                const pending = fs.existsSync(roles) ? JSON.parse(fs.readFileSync(roles, "utf8")) : {};
-                write(roles, { userIds: [...new Set([...(pending.userIds ?? []), ...completed])] });
-            }
             if (distribution[day]) {
                 delete distribution[day];
                 write(stats, distribution);
@@ -238,6 +235,36 @@ export class PlayerHistory {
     }
 
     // Freeze all ties together before making any Discord requests.
+    setReminders(player: string, enabled: boolean) {
+        this.database.prepare(enabled
+            ? "DELETE FROM disabled_reminders WHERE player = ?"
+            : "INSERT OR IGNORE INTO disabled_reminders (player) VALUES (?)").run(player);
+    }
+
+    remindersDisabled(player: string) {
+        return !!this.database.prepare("SELECT 1 FROM disabled_reminders WHERE player = ?").get(player);
+    }
+
+    threadFor(player: string): string | undefined {
+        return this.database.prepare("SELECT thread FROM daily_threads WHERE player = ?")
+            .get(player)?.thread as string | undefined;
+    }
+
+    rememberThread(player: string, thread: string): void {
+        this.database.prepare("INSERT OR REPLACE INTO daily_threads VALUES (?, ?)").run(player, thread);
+    }
+
+    dailyThreads() {
+        return this.database.prepare("SELECT * FROM daily_threads").all() as {player: string; thread: string}[];
+    }
+
+    kingRoles() {
+        return this.database.prepare(`
+            SELECT player, MAX(day) = (SELECT MAX(day) FROM daily_kings) AS reigning
+            FROM daily_kings GROUP BY player
+        `).all() as {player: string; reigning: number}[];
+    }
+
     selectDailyKings(today: string): void {
         this.database.prepare(`
             WITH wins AS (

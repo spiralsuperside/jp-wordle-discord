@@ -21,7 +21,6 @@ import {
     previousDateKey,
 } from "./daily_clock";
 import {
-    DAILY_COMPLETED_ROLE_ID,
     DAILY_GRID_CHANNEL_ID,
     PRACTICE_CHANNEL_ID,
     PRACTICE_HINT,
@@ -45,6 +44,8 @@ export type GameResult =
     | "guessesExhausted";
 
 interface DailyDistribution {
+    answer?: string;
+    reminded?: string[];
     startedUserIds: Snowflake[];
     completedUserIds: Snowflake[];
     solvedByGuess: number[];
@@ -67,26 +68,21 @@ export class StatsTracker {
     private readonly kings: DailyKings;
     private readonly logo: MessageAttachment;
     private readonly dailyStatsPath: string;
-    private readonly pendingRoleRevokePath: string;
     private dailyStats: Record<string, DailyDistribution> = {};
     private dailyTimer?: ReturnType<typeof setInterval>;
-    private dailyAccessResetTimer?: ReturnType<typeof setTimeout>;
-    private dailyAccessDate?: string;
+    private midnightTimer?: ReturnType<typeof setTimeout>;
     private botUserId?: Snowflake;
 
-    constructor(logger: Logger, renderer: Renderer, channel?: TextBasedChannel) {
+    constructor(logger: Logger, renderer: Renderer, channel?: TextBasedChannel, answerForDay?: (date: string) => string | undefined) {
         this.logger = logger;
         this.channel = channel;
         this.playerHistory = new PlayerHistory(logger);
-        this.kings = new DailyKings(this.playerHistory, logger);
+        this.kings = new DailyKings(this.playerHistory, logger,
+            date => this.dailyStats[date]?.answer ?? answerForDay?.(date));
         this.logo = createTitleLogo(renderer);
         this.dailyStatsPath = path.join(
             configuration.backup?.folder ?? "./backup",
             "daily-distribution.json",
-        );
-        this.pendingRoleRevokePath = path.join(
-            configuration.backup?.folder ?? "./backup",
-            "daily-role-revoke.json",
         );
         this.resetPlayers = this.playerHistory.resetSansuru(path.dirname(this.dailyStatsPath));
         this.restoreDailyStats();
@@ -101,7 +97,7 @@ export class StatsTracker {
             () => void this.publishDueDailySummaries(),
             60_000,
         );
-        this.scheduleDailyAccessReset();
+        this.scheduleMidnightAwards();
     }
 
     async setChannel(channel: TextBasedChannel, botUserId: Snowflake): Promise<void> {
@@ -111,7 +107,7 @@ export class StatsTracker {
             await this.removeSansuruPosts(channel, botUserId);
         }
         if (channel.id === GAME_RESULTS_CHANNEL_ID) {
-            await this.updateDailyResultsAccess(japanDateKey(), true);
+            await this.configureResultsAccess();
         }
         this.startDailyReporting();
     }
@@ -153,15 +149,49 @@ export class StatsTracker {
             clearInterval(this.dailyTimer);
             this.dailyTimer = undefined;
         }
-        if (undefined !== this.dailyAccessResetTimer) {
-            clearTimeout(this.dailyAccessResetTimer);
-            this.dailyAccessResetTimer = undefined;
+        if (undefined !== this.midnightTimer) {
+            clearTimeout(this.midnightTimer);
+            this.midnightTimer = undefined;
         }
     }
 
     close(): void {
         this.stopDailyReporting();
         this.playerHistory.close();
+    }
+
+    private inactivity?: { date: string; days: Map<string, number> };
+
+    private inactiveDays(date: string, player: string): number {
+        // Build once per JST day. Today's starts are checked live in reminderState.
+        if (this.inactivity?.date !== date) {
+            const days = new Map<string, number>();
+            for (const key of Object.keys(this.dailyStats).sort()) {
+                if (key >= date) break;
+                const past = this.dailyStats[key];
+                const elapsed = (Date.parse(date) - Date.parse(key)) / 86_400_000;
+                for (const id of past.startedUserIds) days.set(id, elapsed);
+                // With no recorded start, count the first reminder as day one.
+                for (const id of past.reminded ?? []) {
+                    if (!days.has(id)) days.set(id, elapsed + 1);
+                }
+            }
+            this.inactivity = { date, days };
+        }
+        return this.inactivity.days.get(player) ?? 1;
+    }
+
+    reminderState(date: string, player: string) {
+        const day = this.getDailyDistribution(date);
+        if (day.completedUserIds.includes(player) || day.reminded?.includes(player)) return "skip";
+        if (day.startedUserIds.includes(player)) return "playing";
+        const days = this.inactiveDays(date, player);
+        return [1, 2, 4, 8, 16].includes(days) || days % 32 === 0 ? "new" : "skip";
+    }
+
+    markReminded(date: string, player: string): void {
+        (this.getDailyDistribution(date).reminded ??= []).push(player);
+        this.storeDailyStats();
     }
 
     unfinishedDailyPlayers(date: string): Set<Snowflake> {
@@ -222,6 +252,7 @@ export class StatsTracker {
 
         if (undefined !== dailyDate) {
             const day = this.getDailyDistribution(dailyDate);
+            if (answer) day.answer = answer.word;
             participantIds.forEach((playerId) => {
                 if (!day.completedUserIds.includes(playerId)) {
                     day.completedUserIds.push(playerId);
@@ -299,13 +330,6 @@ export class StatsTracker {
                 })
                 .catch((error) => this.logger.warn("Could not post daily grid", error));
         }
-        const dailyAccessPromise =
-            dailyDate === japanDateKey()
-                ? this.syncDailyResultsRole(
-                      dailyDate,
-                      this.dailyStats[dailyDate]?.completedUserIds ?? [],
-                  )
-                : Promise.resolve();
         const shareText = `ことば ${dailyDate} ${score}\n${guessRows
             .map((row, index) => {
                 const guess = row.map((cell) => cell.character).join("");
@@ -327,7 +351,6 @@ export class StatsTracker {
             : Promise.resolve("");
         void Promise.all([answerDetails, playerFooter])
             .then(async ([details, footer]) => {
-                await dailyAccessPromise;
                 const embed = new MessageEmbed()
                     .setColor(embedColorForChannel(GAME_RESULTS_CHANNEL_ID))
                     .setTitle(
@@ -560,7 +583,6 @@ export class StatsTracker {
     private async publishDueDailySummaries(): Promise<void> {
         const today = japanDateKey();
         if (this.channel) void this.kings.publish(this.channel, today);
-        await this.updateDailyResultsAccess(today);
         this.getDailyDistribution(previousDateKey(today));
         const dates = Object.keys(this.dailyStats)
             .filter((date) => date < today && !this.dailyStats[date].reported)
@@ -614,169 +636,69 @@ export class StatsTracker {
         }
     }
 
-    private scheduleDailyAccessReset(): void {
+    private scheduleMidnightAwards(): void {
         if (
             undefined === this.channel ||
             this.channel.id !== GAME_RESULTS_CHANNEL_ID
         ) {
             return;
         }
-        this.dailyAccessResetTimer = setTimeout(() => {
+        this.midnightTimer = setTimeout(() => {
             if (this.channel) void this.kings.publish(this.channel, japanDateKey());
-            void this.updateDailyResultsAccess(japanDateKey()).finally(() =>
-                this.scheduleDailyAccessReset(),
-            );
+            this.scheduleMidnightAwards();
         }, millisecondsUntilJapanMidnight() + 1000);
     }
 
-    private async updateDailyResultsAccess(
-        date: string,
-        force = false,
-    ): Promise<void> {
-        if (
-            this.channel?.id !== GAME_RESULTS_CHANNEL_ID ||
-            !this.channel.isText() ||
-            undefined === this.botUserId ||
-            (!force && this.dailyAccessDate === date)
-        ) {
+    private async configureResultsAccess(): Promise<void> {
+        if (!this.channel || !this.botUserId) {
             return;
         }
 
         const channel = this.channel as TextChannel;
         const everyoneId = channel.guild.roles.everyone.id;
-        if (force) {
-            try {
-                await channel.permissionOverwrites.edit(everyoneId, {
-                    VIEW_CHANNEL: false,
-                    SEND_MESSAGES: false,
-                });
-            } catch (error) {
-                this.logger.error(
-                    "Could not make the game-results channel private; grant the bot Manage Channels permission",
-                    error,
-                );
-                return;
-            }
-
-            for (const overwrite of channel.permissionOverwrites.cache.values()) {
-                if (
-                    overwrite.id !== everyoneId &&
-                    overwrite.id !== this.botUserId &&
-                    overwrite.id !== DAILY_COMPLETED_ROLE_ID &&
-                    overwrite.allow.has(Permissions.FLAGS.VIEW_CHANNEL)
-                ) {
-                    try {
-                        await channel.permissionOverwrites.edit(overwrite.id, {
-                            VIEW_CHANNEL: false,
-                        });
-                    } catch (error) {
-                        this.logger.warn(
-                            "Could not remove an existing game-results visibility grant",
-                            overwrite.id,
-                            error,
-                        );
-                    }
-                }
-            }
-
-            try {
-                await channel.permissionOverwrites.edit(this.botUserId, {
-                    VIEW_CHANNEL: true,
-                    READ_MESSAGE_HISTORY: true,
-                    SEND_MESSAGES: true,
-                    EMBED_LINKS: true,
-                });
-            } catch (error) {
-                this.logger.error("Could not preserve the bot's results-channel access", error);
-                return;
-            }
-        }
-
-        await channel.permissionOverwrites.edit(DAILY_COMPLETED_ROLE_ID, {
-            VIEW_CHANNEL: true,
-            READ_MESSAGE_HISTORY: true,
-            SEND_MESSAGES: false,
-        });
-        await this.syncDailyResultsRole(
-            date,
-            this.dailyStats[date]?.completedUserIds ?? [],
-        );
-        this.dailyAccessDate = date;
-    }
-
-    private async syncDailyResultsRole(
-        date: string,
-        completedUserIds: Snowflake[],
-    ): Promise<void> {
-        if (
-            this.channel?.id !== GAME_RESULTS_CHANNEL_ID ||
-            !this.channel.isText()
-        ) {
-            return;
-        }
-        const channel = this.channel as TextChannel;
-        const role = await channel.guild.roles
-            .fetch(DAILY_COMPLETED_ROLE_ID)
-            .catch(() => null);
-        if (!role) {
+        try {
+            await channel.permissionOverwrites.edit(everyoneId, {
+                VIEW_CHANNEL: false,
+                SEND_MESSAGES: false,
+            });
+        } catch (error) {
             this.logger.error(
-                "Could not find the daily-completed role; check its ID and bot permissions",
+                "Could not make the game-results channel private; grant the bot Manage Channels permission",
+                error,
             );
             return;
         }
 
-        const eligible = new Set(completedUserIds);
-        const knownMembers = new Set<Snowflake>(role.members.keys());
-        try {
-            if (fs.existsSync(this.pendingRoleRevokePath)) {
-                const pending = JSON.parse(
-                    fs.readFileSync(this.pendingRoleRevokePath, "utf8"),
-                ) as { userIds?: Snowflake[] };
-                (pending.userIds ?? []).forEach((playerId) =>
-                    knownMembers.add(playerId),
-                );
-            }
-        } catch (error) {
-            this.logger.warn("Could not read pending daily-role cleanup", error);
-        }
-        Object.values(this.dailyStats).forEach((day) => {
-            (day.completedUserIds ?? []).forEach((playerId) => {
-                knownMembers.add(playerId);
-            });
-        });
-        let allRevocationsSucceeded = true;
-        for (const playerId of knownMembers) {
-            const member = await channel.guild.members
-                .fetch(playerId)
-                .catch(() => null);
+        for (const overwrite of channel.permissionOverwrites.cache.values()) {
             if (
-                member?.roles.cache.has(role.id) &&
-                (!eligible.has(playerId) || date !== japanDateKey())
+                overwrite.id !== everyoneId &&
+                overwrite.id !== this.botUserId &&
+                overwrite.allow.has(Permissions.FLAGS.VIEW_CHANNEL)
             ) {
-                await member.roles.remove(role).catch((error) => {
-                    allRevocationsSucceeded = false;
-                    this.logger.warn("Could not remove daily-completed role", playerId, error);
-                });
-            }
-        }
-        if (date === japanDateKey()) {
-            for (const playerId of eligible) {
-                const member = await channel.guild.members
-                    .fetch(playerId)
-                    .catch(() => null);
-                if (member && !member.roles.cache.has(role.id)) {
-                    await member.roles.add(role).catch((error) =>
-                        this.logger.warn("Could not grant daily-completed role", playerId, error),
+                try {
+                    await channel.permissionOverwrites.edit(overwrite.id, {
+                        VIEW_CHANNEL: false,
+                    });
+                } catch (error) {
+                    this.logger.warn(
+                        "Could not remove an existing game-results visibility grant",
+                        overwrite.id,
+                        error,
                     );
                 }
             }
         }
+
         try {
-            if (allRevocationsSucceeded && fs.existsSync(this.pendingRoleRevokePath)) {
-                fs.unlinkSync(this.pendingRoleRevokePath);
-            }
+            await channel.permissionOverwrites.edit(this.botUserId, {
+                VIEW_CHANNEL: true,
+                READ_MESSAGE_HISTORY: true,
+                SEND_MESSAGES: true,
+                EMBED_LINKS: true,
+            });
         } catch (error) {
-            this.logger.warn("Could not clear pending daily-role cleanup", error);
+            this.logger.error("Could not preserve the bot's results-channel access", error);
+            return;
         }
     }
 

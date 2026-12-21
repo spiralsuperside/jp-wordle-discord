@@ -11,7 +11,7 @@ The bot uses the valid-guess list and kana hint rules from [`taximanli/kotobade-
 3. Copy `config_template.json` to `config.json`, then set `token` to your Discord bot token.
 4. Run `npm start`.
 
-The bot needs permission to read and send messages and attach files. Enable the **Message Content Intent** for the application in the Discord Developer Portal. The daily channel also needs permission to create private threads, manage threads, send messages in threads, and pin the permanent puzzle post. The results channel needs **Manage Channels**. The bot also needs **Manage Roles**, and role `1578719955044532294` must be below the bot's highest role in the role list. That role grants read access to the results channel after a player completes the daily puzzle; it is reconciled at each round end and reset at Japan-time midnight. Server administrators can still view the channel. Set `font` in `config.json` to a Japanese-capable `.otf` font path if the system default cannot render kana. `npm run build` compiles the TypeScript; `npm run dev` watches source files.
+The bot needs permission to read and send messages and attach files. Enable the **Message Content Intent** for the application in the Discord Developer Portal. The daily channel also needs permission to create private threads, manage threads, send messages in threads, and pin the permanent puzzle post. The results channel needs **Manage Channels**. The bot also needs **Manage Roles**, and both `1578719955044532294` and `1583862545230467232` must be below the bot's highest role. Server administrators can still view the channel. Set `font` in `config.json` to a Japanese-capable `.otf` font path if the system default cannot render kana. `npm run build` compiles the TypeScript; `npm run dev` watches source files.
 
 ## Deploy to Ubuntu EC2 from GitHub
 
@@ -100,7 +100,10 @@ npx pm2 save
 The bot uses three configured channels:
 
 - **Daily puzzle** (`1578771778715648160`): on startup, the bot creates and pins a permanent embed with a button. Each user gets one attempt per Japan calendar day in a private personal-history thread. The bot reopens the same thread on later days and adds a dated section, so the player can scroll back through prior guesses. Everyone gets the same answer, but their guesses stay private.
-- **Results and stats** (`1578769534096244940`): hidden from `@everyone`; players receive role `1578719955044532294` after completing the daily puzzle and can read the result posts, including each guess and its hint tiles. The role is reset at Japan-time midnight. Practice results are not posted here. SQLite player-history records are kept.
+- **Results and stats** (`1578769534096244940`): private to the bot and administrators. The daily thread role no longer grants access. Detailed guesses, answers and distribution reports stay here.
+- **Daily thread role** (`1578719955044532294`) is granted once to existing and new players with a private puzzle thread. Role changes do not affect reminders. At 23:00 JST the bot mentions unfinished players in their own threads and includes a start button only for those who have not started. Inactive players get reminders on days 1, 2, 4, 8, 16, 32 and every 32 days thereafter. Starting a daily game resets the schedule. Unfinished games always qualify. With no recorded start, the first reminder counts as day 1. The bot catches up during the final hour after downtime.
+- **King role** (`1583862545230467232`) follows all tied winners of the latest day with a winner. The announcement includes that day’s answer.
+
 - **Practice** (`1583404014207242320`): Type `かいし` or `ことば` to start your own random puzzle here. Everyone can see the messages, but only your inputs affect your 12 guesses. Starting again during a round shows remaining attempts. Each game expires after 30 minutes of individual inactivity. Every practice reply includes a short guide. There is no scheduled practice post.
 
 The daily puzzle changes at midnight Japan time (JST). In either game, `こたえ` reveals the answer and its meaning; `ぬける` exits.
@@ -115,6 +118,17 @@ Daily and practice games use 5,221 distinct four-kana readings in `lists/jp/NLT.
 - The adapted Japanese scoring rules and word lists originated in Kotobade Asobou by taximanli, under GPL-3.0-or-later. See `LICENSE` and `THIRD_PARTY_NOTICES.md`.
 
 This combined project is marked GPL-3.0-or-later. Review the license terms before sharing or distributing it.
+
+### Manage daily reminders
+
+Only Discord administrators can use these commands in the private results channel (`1578769534096244940`). Replace `USER_ID` with a Discord user ID or mention.
+
+| Command | Effect |
+| --- | --- |
+| `!reminderoff USER_ID` | Stop all daily reminders for this player, including unfinished games. |
+| `!reminderon USER_ID` | Resume the normal reminder schedule for this player. |
+
+Reminders are on by default. The setting survives restarts and thread changes. It does not affect roles, puzzle access or scores.
 
 ### Adjust daily statistics
 

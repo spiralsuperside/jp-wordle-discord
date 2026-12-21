@@ -1,6 +1,6 @@
-﻿import { SnowflakeUtil, TextBasedChannel, TextChannel } from "discord.js";
+import { SnowflakeUtil, TextBasedChannel, TextChannel } from "discord.js";
 import { Logger } from "tslog";
-import { DAILY_GRID_CHANNEL_ID } from "./channels";
+import { DAILY_GRID_CHANNEL_ID, DAILY_KING_ROLE_ID } from "./channels";
 import { DailyKing, PlayerHistory } from "./player_history";
 
 const badge = /🈂️?(\d+)★/u;
@@ -19,7 +19,7 @@ export function kingNickname(name: string, target = stars(name) + 1n): string {
     return (prefix ? prefix + " " : "") + mark + " " + compact.slice(index);
 }
 
-function announcements(history: PlayerHistory, { day, score }: DailyKing) {
+function announcements(history: PlayerHistory, { day, score }: DailyKing, answer: string) {
     const [year, month, date] = day.split("-").map(Number);
     const title = `${year}年${month}月${date}日の「ことばの王様」`;
     const posts: { content: string; users: string[] }[] = [];
@@ -27,7 +27,7 @@ function announcements(history: PlayerHistory, { day, score }: DailyKing) {
         let post = posts[posts.length - 1];
         if (!post || post.content.length + line.length + 1 > 2000 || post.users.length >= 100) {
             post = {
-                content: `🏆 ${title}\n本日の最高記録は **${score}/12**（${score}回で正解）！🎉`,
+                content: `🏆 ${title}\n本日の最高記録は **${score}/12**（${score}回で正解）！🎉\n答えは **${answer}** でした！`,
                 users: [],
             };
             posts.push(post);
@@ -56,7 +56,7 @@ function announcements(history: PlayerHistory, { day, score }: DailyKing) {
         const previous = former.get(player);
         const mention = `<@${player}>さん`;
         const name = previous ? `${previous}${mention}に拍手！👏` : mention;
-        addLine(player, `🥈 ${place}位（${score}/12） ${name}`);
+        addLine(player, `${place === 3 ? "🥉" : "🥈"} ${place}位（${score}/12） ${name}`);
         former.delete(player);
     }
     for (const [player, previous] of former) {
@@ -82,7 +82,29 @@ export class DailyKings {
     private selectedThrough?: string;
     private nextTry = 0;
 
-    constructor(private history: PlayerHistory, private logger: Logger) {}
+    private rolesUpdated?: string;
+
+    constructor(private history: PlayerHistory, private logger: Logger,
+        private answerForDay: (day: string) => string | undefined) {}
+
+    private async updateRoles(channel: TextChannel, today: string) {
+        let success = true;
+        for (const { player, reigning } of this.history.kingRoles()) {
+            try {
+                const member = await channel.guild.members.fetch({ user: player, force: true });
+                if (reigning && !member.roles.cache.has(DAILY_KING_ROLE_ID)) {
+                    await member.roles.add(DAILY_KING_ROLE_ID);
+                } else if (!reigning && member.roles.cache.has(DAILY_KING_ROLE_ID)) {
+                    await member.roles.remove(DAILY_KING_ROLE_ID);
+                }
+            } catch (error) {
+                if ((error as {code?: number}).code === 10007) continue;
+                success = false;
+                this.logger.warn("Could not update king role", player, error);
+            }
+        }
+        if (success) this.rolesUpdated = today;
+    }
 
     async publish(source: TextBasedChannel, today: string): Promise<void> {
         if (this.running || (today === this.selectedThrough && Date.now() < this.nextTry)) return;
@@ -93,7 +115,7 @@ export class DailyKings {
                 this.selectedThrough = today;
             }
             const pending = this.history.pendingKings();
-            if (!pending.length) return;
+            if (!pending.length && this.rolesUpdated === today) return;
             this.nextTry = Date.now() + 15 * 60_000;
             const channel = await source.client.channels.fetch(DAILY_GRID_CHANNEL_ID);
             if (channel?.type !== "GUILD_TEXT") throw new Error("Daily grid channel unavailable");
@@ -103,13 +125,15 @@ export class DailyKings {
                 const nextDay = posts.findIndex(k => k.day !== posts[0].day);
                 const group = posts.splice(0, nextDay < 0 ? posts.length : nextDay);
                 try {
+                    const answer = this.answerForDay(group[0].day);
+                    if (!answer) throw new Error("Missing daily answer");
                     const attempted = group[0].sending;
                     if (!attempted) {
                         const now = Date.now();
                         for (const k of group) k.sending = now;
                         this.history.saveKings(group);
                     }
-                    for (const { content, users } of announcements(this.history, group[0])) {
+                    for (const { content, users } of announcements(this.history, group[0], answer)) {
                         if (attempted && await alreadySent(channel, attempted, content)) continue;
                         await channel.send({ content, allowedMentions: { users } });
                     }
@@ -119,6 +143,8 @@ export class DailyKings {
                     this.logger.warn("Could not announce daily winners", group[0].day, error);
                 }
             }
+
+            if (this.rolesUpdated !== today) await this.updateRoles(channel, today);
 
             const blocked = new Set<string>();
             for (const king of pending) {

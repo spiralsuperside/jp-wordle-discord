@@ -94,7 +94,7 @@ export class DailyThreads {
         this.running = true;
         try {
             if (!this.scanned) await this.backfill().catch(e => this.logger.warn("Thread scan failed", e));
-            if (millisecondsUntilJapanMidnight() > 3600000) return;
+            if (millisecondsUntilJapanMidnight() > 2 * 60 * 60 * 1000) return;
             const date = japanDateKey();
             for (const { player, thread } of this.stats.playerHistory.dailyThreads()) {
                 if (japanDateKey() !== date) break;
@@ -107,7 +107,7 @@ export class DailyThreads {
                     const state = this.stats.reminderState(date, player);
                     if (this.stats.playerHistory.remindersDisabled(player) || state === "skip" || japanDateKey() !== date) continue;
                     const minutes = Math.ceil(millisecondsUntilJapanMidnight() / 60000);
-                    const left = minutes === 60 ? "1時間" : `${minutes}分`;
+                    const left = minutes % 60 === 0 ? `${minutes / 60}時間` : `${minutes}分`;
                     await target.send({
                         content: `<@${player}> 今日のことばはあと${left}です！`,
                         allowedMentions: { users: [player] },

@@ -4,8 +4,8 @@ const { DailyThreads } = require("../dist/src/daily_threads");
 const { StatsTracker } = require("../dist/src/stats_tracker");
 const { DAILY_PUZZLE_CHANNEL_ID, DAILY_THREAD_ROLE_ID } = require("../dist/src/channels");
 
-test("backfill, admin opt-out and final-hour reminders across restart", async t => {
-    t.mock.timers.enable({apis:["Date"], now:Date.parse("2026-12-19T13:59Z")});
+test("backfill, admin opt-out and 22:00 JST reminders across restart", async t => {
+    t.mock.timers.enable({apis:["Date"], now:Date.parse("2026-12-19T12:59Z")});
     const roles = new Set();
     const sent = [];
     const saved = new Map();
@@ -47,9 +47,10 @@ test("backfill, admin opt-out and final-hour reminders across restart", async t 
     roles.delete("1");
     t.mock.timers.tick(60000);
     await service().tick();
+    t.mock.timers.tick(3600000);
     await service().tick();
     assert.deepEqual(sent.map(([p]) => p),["1","2"]);
-    assert.match(sent[0][1].content, /<@1>.*1時間/);
+    assert.match(sent[0][1].content, /<@1>.*2時間/);
     assert.equal(sent[0][1].components[0].components[0].customId,"daily-reminder:2026-12-19:1");
     assert.deepEqual(sent[1][1].components,[]);
     assert.match(sent[1][1].content, /<@2>/);
